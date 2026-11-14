@@ -1,0 +1,64 @@
+{
+  "tasks": ["D-35", "D-38", "D-08"],
+  "passed": true,
+  "scope": "Simulation line v1: perspective Blender renderer, frozen 6428-image synthetic dataset, YOLO11n-seg trained only on rendered images on the borrowed GPU, evaluated on the real pilot_s01_v2 photos against V5 and the first version. Diagnostic only: pilot_s01_v2 is one session, one tray and one block set, and its cone has since been abandoned by the user.",
+  "suggested_status": {
+    "D-35": "待资料 -> 部分完成 (pipeline, freeze and train/eval chain closed; camera intrinsics still a photo-fitted estimate without checkerboard; multi-size requirement of 2026-11-14 not yet covered)",
+    "D-38": "evidence only: long jobs run detached from SSH via vision/scripts/detached_job.py; dataloader workers must be 1 (host RAM)",
+    "D-08": "evidence only: diagnostic result, default model unchanged"
+  },
+  "dataset": {
+    "path": "dataset/sim_render_v1 (on yhj: D:\\sorting\\sim-line\\dataset\\sim_render_v1; not in git)",
+    "config": "vision/configs/sim/sim_render_v1.json",
+    "scenes": 6600, "images": 6428, "rejected": 172, "empty_images": 323,
+    "manifest_sha256": "f76404c675dc14c578e30a375ccb1551458c3a4d722e28adeeeea5788102552e",
+    "generation_identity_sha256": "8c21fc7b87c398274935c1240c119b4777f70dca8fdf4e2a67a828bc62868267",
+    "sim_scene_sha256": "61824ace27aa73ebf15026d36c3d41a8a02502677a3ce76347c812efde413097",
+    "recipe_functions_sha256": "2beaf75a99ecb1927adf763b045329cda0d183660038b40264ab427a8496775c",
+    "camera_family_sha256": "7c85284b22797b41dc0ac9fa4a5f603e7d972cd908551541d4ccd5c80b4cd204",
+    "render_revisions": {"0": {"images": 830, "blender_script_sha256": "829dd6d016cb79c17b095df4047c9bcbabea83631a05b14d282cdd7f6fc7c472", "denoise": "CPU", "workers": 1},
+                         "1": {"images": 5598, "blender_script_sha256": "f7ebea97b028562b00a654b1444242abae37adda92ef920067aae160b109a730", "denoise": "GPU", "workers": 2}},
+    "audit": "vision/scripts/audit_sim_render.py: records, files and hashes consistent, no orphans, scenes re-sampled identically",
+    "real_pixels_used": "none; 4 empty-tray photos of pilot_s01_v2 were read by hand for tray-edge landmarks to fit the camera"
+  },
+  "training": {
+    "config": "vision/configs/experiments/sim_render_v1_train.json",
+    "device": "NVIDIA GeForce RTX 5060 Laptop GPU on yhj, batch 8, workers 1",
+    "launch": "detached_job.py start --name train_sim_v1 (survives SSH disconnect); log D:\\sorting\\sim-line\\jobs\\train_sim_v1\\job.log",
+    "started_at": "2026-11-12T09:13:28Z", "finished_at": "2026-11-12T12:44:29Z",
+    "epochs_run": 80, "best_epoch": 78,
+    "synthetic_val": {"mask_mAP50": 0.9948, "mask_mAP50_95": 0.9662},
+    "initial_model": "models/trained/stl_shape_v1/best.pt",
+    "best_sha256": "735096f0e2a2e903f5049263fb7c43ca73d02355a37cfeb20a66f3dc681c3002",
+    "last_sha256": "fcd4e97769a23d1d9d5f3044222945f660bc16fd9419f195835a73e29aab63de",
+    "weights_copied_locally_and_hash_verified": true
+  },
+  "evaluation": {
+    "suite": "dataset/suites/pilot_s01_v2 (manifest 13a81002676423fa4ff909af1529828bfcdaeeef0e99e2ede5e246b8bfd131d6; 40 images, 93 blocks, 4 empty)",
+    "experiment_identity_sha256": "4e9f83ccc9eaa9c3c07719bcfa0ba1569da64b3238fd22469727452ad39024b9",
+    "strict_instance_score": {"sim_v1_best": 0.4936, "joint_v5": 0.1610, "first_version": 0.0952},
+    "sim_v1_best": {"missed": 0, "duplicates": 2, "extra_false_positives": 63, "empty_image_alarm_rate": 1.0,
+                    "matched_mean_mask_iou": 0.971, "boundary_iou_with_unmatched_zero": 0.767,
+                    "clean_correct_per_class": {"cylinder": "8/8", "cube": "17/17", "cuboid": "7/7", "tri_prism": "13/13",
+                                                "pent_prism": "9/9", "hex_prism": "8/8", "cone": "8/9",
+                                                "tetrahedron": "0/15 (all predicted tri_prism)", "sphere": "7/7"}},
+    "paired_bootstrap_image_2000": {"vs_joint_v5": "+33.26 points [+26.34, +40.03]", "vs_first_version": "+39.84 points [+33.84, +46.16]"},
+    "informal_epoch12_check": "strict 0.6786, 19 extra false positives (local CPU, same scoring; not a selection step)",
+    "false_positive_probe": {
+      "file": "runs/experiments/sim_render_v1_train/false_positive_probe.json",
+      "found": 62, "on_real_blocks": 0,
+      "bottom_left_corner": "38 of 40 images: defocused tray-plate corner notch and desk -> 'cone'",
+      "bottom_right_corner": "defocused hand and remote control outside the tray -> 'tetrahedron'/'cone'",
+      "cause": "v1 renders have no depth of field and no near-field clutter outside the tray"
+    },
+    "tetrahedron_size_probe": "floor back-projected extent real/render ratio ~1.65 for tetrahedron vs ~1.1-1.3 for other classes; physical tetrahedron likely larger than the 40 mm-edge STL (measurement requested from the user)"
+  },
+  "reports": ["runs/experiments/sim_render_v1_train/report.md", "runs/experiments/sim_render_v1_train/report.json", "docs/仿真线进展.md"],
+  "requirement_change_2026_11_14": "User: also detect blocks at 75%, 50% and 25% of the STL size; shape only (9 classes, no size grade); all four grades printed; mixed in one tray; the photographed small cone is abandoned. Not covered by v1 or by pilot_s01_v2.",
+  "not_covered": [
+    "Independent real evaluation (new session, other trays/blocks, the four size grades)",
+    "Checkerboard camera calibration",
+    "Tetrahedron and multi-size correction (v2)",
+    "Board deployment on MaixCAM 2"
+  ]
+}

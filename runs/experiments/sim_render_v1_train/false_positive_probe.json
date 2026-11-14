@@ -1,0 +1,622 @@
+[
+ {
+  "key": "pilot_s01__pilot_s01_0001",
+  "cls": "cone",
+  "conf": 0.369,
+  "area": 1671,
+  "cx": 14,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0002",
+  "cls": "cone",
+  "conf": 0.377,
+  "area": 1673,
+  "cx": 14,
+  "cy": 454,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0003",
+  "cls": "cone",
+  "conf": 0.528,
+  "area": 1756,
+  "cx": 14,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0004",
+  "cls": "cone",
+  "conf": 0.645,
+  "area": 1741,
+  "cx": 14,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0005",
+  "cls": "cone",
+  "conf": 0.752,
+  "area": 1763,
+  "cx": 14,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0005",
+  "cls": "cone",
+  "conf": 0.348,
+  "area": 3387,
+  "cx": 621,
+  "cy": 435,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0006",
+  "cls": "cone",
+  "conf": 0.773,
+  "area": 1808,
+  "cx": 15,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0006",
+  "cls": "cone",
+  "conf": 0.279,
+  "area": 3592,
+  "cx": 621,
+  "cy": 434,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0007",
+  "cls": "cone",
+  "conf": 0.664,
+  "area": 1781,
+  "cx": 14,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0007",
+  "cls": "cone",
+  "conf": 0.313,
+  "area": 3361,
+  "cx": 622,
+  "cy": 434,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0008",
+  "cls": "cone",
+  "conf": 0.667,
+  "area": 1750,
+  "cx": 14,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0008",
+  "cls": "cone",
+  "conf": 0.496,
+  "area": 3320,
+  "cx": 621,
+  "cy": 436,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0009",
+  "cls": "cone",
+  "conf": 0.782,
+  "area": 1766,
+  "cx": 14,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0009",
+  "cls": "cone",
+  "conf": 0.654,
+  "area": 3283,
+  "cx": 622,
+  "cy": 435,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0009",
+  "cls": "cone",
+  "conf": 0.34,
+  "area": 2683,
+  "cx": 593,
+  "cy": 462,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0010",
+  "cls": "cone",
+  "conf": 0.8,
+  "area": 1948,
+  "cx": 574,
+  "cy": 459,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0010",
+  "cls": "cone",
+  "conf": 0.676,
+  "area": 3211,
+  "cx": 622,
+  "cy": 435,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0010",
+  "cls": "cone",
+  "conf": 0.668,
+  "area": 1811,
+  "cx": 15,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0010",
+  "cls": "cone",
+  "conf": 0.3,
+  "area": 2612,
+  "cx": 584,
+  "cy": 460,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0011",
+  "cls": "cone",
+  "conf": 0.821,
+  "area": 2279,
+  "cx": 580,
+  "cy": 459,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0011",
+  "cls": "cone",
+  "conf": 0.776,
+  "area": 1778,
+  "cx": 15,
+  "cy": 454,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0011",
+  "cls": "cone",
+  "conf": 0.613,
+  "area": 3174,
+  "cx": 623,
+  "cy": 434,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0012",
+  "cls": "cone",
+  "conf": 0.604,
+  "area": 1651,
+  "cx": 14,
+  "cy": 454,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0013",
+  "cls": "cone",
+  "conf": 0.743,
+  "area": 1780,
+  "cx": 15,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0014",
+  "cls": "cone",
+  "conf": 0.839,
+  "area": 1757,
+  "cx": 15,
+  "cy": 454,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0014",
+  "cls": "tetrahedron",
+  "conf": 0.558,
+  "area": 6584,
+  "cx": 537,
+  "cy": 435,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0015",
+  "cls": "tetrahedron",
+  "conf": 0.655,
+  "area": 6848,
+  "cx": 538,
+  "cy": 435,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0015",
+  "cls": "cone",
+  "conf": 0.62,
+  "area": 1792,
+  "cx": 15,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0016",
+  "cls": "cone",
+  "conf": 0.791,
+  "area": 1889,
+  "cx": 15,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0017",
+  "cls": "cone",
+  "conf": 0.727,
+  "area": 1789,
+  "cx": 16,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0018",
+  "cls": "cone",
+  "conf": 0.644,
+  "area": 1730,
+  "cx": 15,
+  "cy": 454,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0018",
+  "cls": "tetrahedron",
+  "conf": 0.568,
+  "area": 8681,
+  "cx": 570,
+  "cy": 430,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0019",
+  "cls": "cone",
+  "conf": 0.721,
+  "area": 1764,
+  "cx": 16,
+  "cy": 454,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0019",
+  "cls": "tetrahedron",
+  "conf": 0.514,
+  "area": 8899,
+  "cx": 571,
+  "cy": 431,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0020",
+  "cls": "cone",
+  "conf": 0.66,
+  "area": 1761,
+  "cx": 15,
+  "cy": 454,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0020",
+  "cls": "tetrahedron",
+  "conf": 0.608,
+  "area": 9420,
+  "cx": 574,
+  "cy": 430,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0021",
+  "cls": "cone",
+  "conf": 0.696,
+  "area": 1792,
+  "cx": 15,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0021",
+  "cls": "tetrahedron",
+  "conf": 0.597,
+  "area": 9277,
+  "cx": 573,
+  "cy": 430,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0022",
+  "cls": "cone",
+  "conf": 0.636,
+  "area": 1749,
+  "cx": 14,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0022",
+  "cls": "tetrahedron",
+  "conf": 0.385,
+  "area": 9220,
+  "cx": 573,
+  "cy": 431,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0023",
+  "cls": "cone",
+  "conf": 0.815,
+  "area": 1808,
+  "cx": 15,
+  "cy": 454,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0023",
+  "cls": "tetrahedron",
+  "conf": 0.311,
+  "area": 9032,
+  "cx": 569,
+  "cy": 431,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0024",
+  "cls": "cone",
+  "conf": 0.691,
+  "area": 1819,
+  "cx": 14,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0024",
+  "cls": "tetrahedron",
+  "conf": 0.292,
+  "area": 9185,
+  "cx": 570,
+  "cy": 431,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0025",
+  "cls": "cone",
+  "conf": 0.713,
+  "area": 1816,
+  "cx": 15,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0026",
+  "cls": "cone",
+  "conf": 0.47,
+  "area": 1866,
+  "cx": 15,
+  "cy": 452,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0027",
+  "cls": "cone",
+  "conf": 0.717,
+  "area": 1805,
+  "cx": 14,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0028",
+  "cls": "cone",
+  "conf": 0.704,
+  "area": 1818,
+  "cx": 15,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0029",
+  "cls": "cone",
+  "conf": 0.71,
+  "area": 1813,
+  "cx": 15,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0030",
+  "cls": "cone",
+  "conf": 0.633,
+  "area": 1764,
+  "cx": 15,
+  "cy": 454,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0031",
+  "cls": "cone",
+  "conf": 0.587,
+  "area": 1775,
+  "cx": 14,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0032",
+  "cls": "cone",
+  "conf": 0.661,
+  "area": 1854,
+  "cx": 15,
+  "cy": 452,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0033",
+  "cls": "cone",
+  "conf": 0.665,
+  "area": 1713,
+  "cx": 14,
+  "cy": 454,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0034",
+  "cls": "cone",
+  "conf": 0.788,
+  "area": 1791,
+  "cx": 15,
+  "cy": 454,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0035",
+  "cls": "cone",
+  "conf": 0.764,
+  "area": 1745,
+  "cx": 15,
+  "cy": 454,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0036",
+  "cls": "cone",
+  "conf": 0.78,
+  "area": 1738,
+  "cx": 15,
+  "cy": 454,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0037",
+  "cls": "cone",
+  "conf": 0.805,
+  "area": 1807,
+  "cx": 15,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0037",
+  "cls": "tetrahedron",
+  "conf": 0.278,
+  "area": 6649,
+  "cx": 532,
+  "cy": 440,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0038",
+  "cls": "cone",
+  "conf": 0.714,
+  "area": 1762,
+  "cx": 15,
+  "cy": 454,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0039",
+  "cls": "cone",
+  "conf": 0.746,
+  "area": 1768,
+  "cx": 15,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0040",
+  "cls": "cone",
+  "conf": 0.571,
+  "area": 1804,
+  "cx": 15,
+  "cy": 453,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ },
+ {
+  "key": "pilot_s01__pilot_s01_0040",
+  "cls": "tetrahedron",
+  "conf": 0.344,
+  "area": 6451,
+  "cx": 530,
+  "cy": 440,
+  "best_iou": 0.0,
+  "frac_on_truth": 0.0
+ }
+]

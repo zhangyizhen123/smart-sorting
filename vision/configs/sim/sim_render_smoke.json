@@ -1,0 +1,5 @@
+{
+  "description": "Smoke test of the simulation renderer: a handful of scenes to check camera agreement, labels and look.",
+  "splits": {"train": 6, "val": 2},
+  "render": {"samples": 32}
+}
