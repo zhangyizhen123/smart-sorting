@@ -4,7 +4,8 @@
         --scenes scenes.jsonl --out RENDER_DIR [--samples 48] [--device CPU|CUDA|OPTIX] [--threads 0]
 
 For every scene line it writes RENDER_DIR/<key>_rgb.npy (linear scene-referred RGB, float32) and
-RENDER_DIR/<key>_index.npy (object index pass: blocks 1..N, tray parts 100-104, distractors 200+, 0 = rest),
+RENDER_DIR/<key>_index.npy (object index pass: blocks 1..N, tray parts 100-104, distractors 200+, near-field
+items 300+, 0 = rest), RENDER_DIR/<key>_depth.npy (camera depth in mm, only for scenes with depth of field)
 plus RENDER_DIR/<key>_done.json. Existing done markers are skipped, so an interrupted batch resumes.
 Geometry, camera and every random choice come from the scene JSON (sim_scene.py); this script draws no
 random numbers of its own except the Cycles sampling seed, which is also taken from the scene.
@@ -21,7 +22,7 @@ from mathutils import Matrix
 import numpy as np
 
 MM = 0.001
-SCRIPT_SHA256 = __import__("hashlib").sha256(Path(__file__).read_bytes()).hexdigest()
+SCRIPT_SHA256 = __import__("hashlib").sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 INDEX_PLATE, INDEX_FENCE, INDEX_RING, INDEX_BOLT, INDEX_BIN = 100, 101, 102, 103, 104
 
 
@@ -225,6 +226,7 @@ def setup_render(args):
     else:
         scene.cycles.device = "CPU"
     bpy.context.view_layer.use_pass_object_index = True
+    bpy.context.view_layer.use_pass_z = True
     scene.use_nodes = True
     tree = scene.node_tree
     for node in list(tree.nodes):
@@ -241,6 +243,8 @@ def setup_render(args):
     out.file_slots.new("index_")
     tree.links.new(layers.outputs["Image"], out.inputs["rgb_"])
     tree.links.new(layers.outputs["IndexOB"], out.inputs["index_"])
+    out.file_slots.new("depth_")
+    tree.links.new(layers.outputs["Depth"], out.inputs["depth_"])
     return out
 
 
@@ -366,6 +370,81 @@ def build_objects(scene, meshes):
         assign(mesh_object(f"distractor{j}", tri), material(f"d{j}", item["color"], item["roughness"], 0.4), 200 + j)
 
 
+def _place(tri, item):
+    """Tilt about the local y axis, turn by yaw, then put the lowest point at the anchor."""
+    a, yaw = item["tilt"], item["yaw"]
+    tilt = np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]])
+    c, s = math.cos(yaw), math.sin(yaw)
+    turn = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    tri = tri @ (turn @ tilt).T
+    tri[..., 2] -= tri[..., 2].min()
+    return tri + np.asarray(item["anchor"])
+
+
+def _remote_tris(size):
+    L, W, H = size
+    body = box_tris(-L / 2, L / 2, -W / 2, W / 2, 0, H)
+    buttons = [prism_tris(L * f, 0, W * 0.16, 16, H, H + 1.5) for f in (-0.3, -0.18, -0.06)]
+    return body, np.concatenate(buttons)
+
+
+def _finger(x0, y, length, radius, curl):
+    """Finger along +x from (x0, y), bent down by curl (radians) halfway along."""
+    half = length / 2
+    seg = prism_tris(0, 0, radius, 12, 0, half) @ np.array([[0, 0, 1], [0, 1, 0], [-1, 0, 0]], float).T
+    first = seg + [x0, y, 0]
+    bend = np.array([[math.cos(curl), 0, math.sin(curl)], [0, 1, 0], [-math.sin(curl), 0, math.cos(curl)]])
+    second = seg @ bend.T + [x0 + half, y, 0]
+    return np.concatenate([first, second])
+
+
+def build_near_field(scene):
+    for j, item in enumerate(scene.get("near_field") or []):
+        mat = material(f"nf{j}", item["color"], item["roughness"], 0.35,
+                       subsurface=0.15 if item["kind"] == "hand" else 0.0)
+        if item["kind"] == "hand":
+            L, W, T = item["palm_mm"]
+            parts = [box_tris(-L / 2, L / 2, -W / 2, W / 2, -T / 2, T / 2)]
+            r = W / 9
+            for k, f in enumerate((-0.36, -0.12, 0.12, 0.36)):
+                length = item["finger_len_mm"] * (0.85 if k in (0, 3) else 1.0)
+                parts.append(_finger(L / 2 - r, W * f, length, r, item["finger_curl"]))
+            thumb = _finger(0, 0, item["finger_len_mm"] * 0.7, r * 1.1, 0.3)
+            yaw_t = np.array([[0.5, -0.866, 0], [0.866, 0.5, 0], [0, 0, 1]])
+            parts.append(thumb @ yaw_t.T + [-L * 0.1, -W / 2, 0])
+            tri = np.concatenate(parts)
+            remote = None
+            if item.get("holds_remote"):
+                body, buttons = _remote_tris(item["remote"]["size_mm"])
+                shift = [L * 0.15, 0, -T / 2 - item["remote"]["size_mm"][2]]
+                remote = (body + shift, buttons + shift)
+            pieces = [("hand", tri, mat)]
+            if remote:
+                rmat = material(f"nfr{j}", item["remote"]["color"], 0.5, 0.4)
+                bmat = material(f"nfb{j}", [min(255, item["remote"]["color"][0] + 70)] * 3, 0.4, 0.4)
+                pieces += [("remote", remote[0], rmat), ("buttons", remote[1], bmat)]
+            # Place all pieces with one rigid transform (anchor = lowest point of the group).
+            stacked = np.concatenate([p[1] for p in pieces])
+            placed = _place(stacked, item)
+            offset = 0
+            for name, tri_p, m in pieces:
+                n = len(tri_p)
+                obj = mesh_object(f"nf{j}_{name}", placed[offset:offset + n], smooth_angle=60 if name == "hand" else None)
+                assign(obj, m, 300 + j)
+                offset += n
+        else:
+            if item["kind"] == "remote":
+                body, buttons = _remote_tris(item["size_mm"])
+                stacked = np.concatenate([body, buttons])
+                placed = _place(stacked, item)
+                assign(mesh_object(f"nf{j}_remote", placed[:len(body)]), mat, 300 + j)
+                bmat = material(f"nfb{j}", [min(255, item["color"][0] + 70)] * 3, 0.4, 0.4)
+                assign(mesh_object(f"nf{j}_buttons", placed[len(body):]), bmat, 300 + j)
+            else:
+                L, W, H = item["size_mm"]
+                assign(mesh_object(f"nf{j}_block", _place(box_tris(-L / 2, L / 2, -W / 2, W / 2, 0, H), item)), mat, 300 + j)
+
+
 def build_lights(scene):
     env = scene["environment"]
     world = bpy.data.worlds.new("world")
@@ -426,12 +505,13 @@ def main():
         build_tray(scene["tray"])
         build_environment(scene["environment"], scene["tray"])
         build_objects(scene, meshes)
+        build_near_field(scene)
         build_lights(scene)
         stage = out_dir / f"_stage_{scene['key']}"
         file_output.base_path = str(stage.resolve()) + "\\"
         bpy.context.scene.frame_set(1)
         bpy.ops.render.render(write_still=False)
-        for slot, name in (("rgb_", "rgb"), ("index_", "index")):
+        for slot, name in (("rgb_", "rgb"), ("index_", "index"), ("depth_", "depth")):
             produced = sorted(stage.glob(f"{slot}*.exr"))
             if len(produced) != 1:
                 raise RuntimeError(f"Expected one {slot} EXR in {stage}, found {len(produced)}")
@@ -443,6 +523,9 @@ def main():
             pixels = pixels.reshape(h, w, 4)[::-1]          # Blender rows start at the bottom
             if name == "rgb":
                 np.save(out_dir / f"{scene['key']}_rgb.npy", pixels[..., :3].astype(np.float32))
+            elif name == "depth":
+                if scene["post"].get("dof"):   # metres -> mm; only kept when post-processing needs it
+                    np.save(out_dir / f"{scene['key']}_depth.npy", (pixels[..., 0] * 1000.0).astype(np.float32))
             else:
                 np.save(out_dir / f"{scene['key']}_index.npy", np.rint(pixels[..., 0]).astype(np.uint16))
             bpy.data.images.remove(image)

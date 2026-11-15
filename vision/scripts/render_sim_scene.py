@@ -48,13 +48,16 @@ LABEL_RULES = {
     "max_outside_silhouette": 0.03,  # index pixels outside the projected silhouette (camera agreement)
     "polygon_epsilon_px": 0.6,
     "min_roundtrip_iou": 0.97,
+    # Rasterising a polygon traced through boundary pixel centres loses about half a pixel along the outline,
+    # which matters for 25%-size blocks (a few hundred pixels): allow that much boundary loss on top.
+    "roundtrip_boundary_px": 0.6,
 }
 # Functions that decide pixels and labels. Together with sim_scene.py, the config, the camera family, the
 # STLs and LABEL_RULES they form the strict "recipe" of a dataset directory. How the renderer is driven
 # (parallel Blender processes, denoising on CPU or GPU) is a render-backend setting: allowed to change
 # while a directory is being filled, recorded per image as a numbered render revision.
 RECIPE_FUNCTIONS = ["srgb_encode", "distortion_maps", "post_process", "distorted_silhouette", "instance_polygon",
-                    "labels_for_scene"]
+                    "labels_for_scene", "depth_of_field"]
 IDENTITY_VERSION = 2
 # Identity files written before the recipe/backend split (v1) hashed whole files. A v1 directory may be
 # continued only if its render_sim_scene.py is listed here with the recipe-function hash it contains; that
@@ -66,6 +69,11 @@ LEGACY_RECIPE_EQUIVALENT = {
 
 def digest(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def text_digest(path: Path) -> str:
+    """Hash of a source/config text file with CRLF normalised to LF (git may check either out on Windows)."""
+    return hashlib.sha256(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def canonical_sha(data) -> str:
@@ -97,10 +105,50 @@ def distortion_maps(camera: dict, k1: float):
     return (xu * fx + cx).astype(np.float32), (yu * fy + cy).astype(np.float32)
 
 
-def post_process(rgb_linear: np.ndarray, index: np.ndarray, scene: dict) -> tuple[np.ndarray, np.ndarray, dict]:
+def depth_of_field(rgb_linear: np.ndarray, depth_mm: np.ndarray, fx: float, dof: dict) -> np.ndarray:
+    """Thin-lens defocus in linear light from the depth pass (layered gather; labels are not affected).
+
+    Blur-circle diameter c = fx * A * |d - s| / (s * d) pixels for aperture diameter A and focus distance s.
+    The image is blurred with disk kernels at a ladder of diameters and every pixel interpolates between the
+    two layers bracketing its own diameter.
+    """
+    s, a = dof["focus_mm"], dof["aperture_mm"]
+    d = np.where(np.isfinite(depth_mm) & (depth_mm > 1.0), depth_mm, 1e7).astype(np.float64)
+    coc = np.clip(fx * a * np.abs(d - s) / (s * d), 0.0, dof["max_coc_px"]).astype(np.float32)
+    ladder = [0.0, 1.0, 2.0, 3.0, 4.5, 6.5, 9.0, 12.0, 16.0]
+    ladder = [x for x in ladder if x < dof["max_coc_px"]] + [float(dof["max_coc_px"])]
+    out = np.zeros_like(rgb_linear, dtype=np.float32)
+    weight = np.zeros(coc.shape, np.float32)
+    for i, diameter in enumerate(ladder):
+        if diameter <= 1.0:
+            layer = rgb_linear.astype(np.float32)
+        else:
+            r = diameter / 2
+            n = int(np.ceil(r))
+            yy, xx = np.mgrid[-n:n + 1, -n:n + 1]
+            kernel = np.clip(r + 0.5 - np.sqrt(xx * xx + yy * yy), 0, 1).astype(np.float32)
+            layer = cv2.filter2D(rgb_linear.astype(np.float32), -1, kernel / kernel.sum(), borderType=cv2.BORDER_REFLECT)
+        lo = ladder[i - 1] if i else -1.0
+        if i + 1 < len(ladder):
+            hi = ladder[i + 1]
+            above = np.clip((hi - coc) / (hi - diameter), 0, 1)
+        else:
+            above = np.ones_like(coc)      # coc is clipped to the last rung
+        w = np.where(coc <= diameter, np.clip((coc - lo) / max(diameter - lo, 1e-6), 0, 1), above).astype(np.float32)
+        out += layer * w[..., None]
+        weight += w
+    return out / np.maximum(weight, 1e-6)[..., None]
+
+
+def post_process(rgb_linear: np.ndarray, index: np.ndarray, scene: dict,
+                 depth_mm: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, dict]:
     post = scene["post"]
     rng = np.random.default_rng(scene["seed"] % (2 ** 32))
     camera = scene["camera"]
+    if post.get("dof"):
+        if depth_mm is None:
+            raise ValueError(f"{scene['key']}: depth of field requested but no depth pass was rendered")
+        rgb_linear = depth_of_field(rgb_linear, depth_mm, camera["fx"], post["dof"])
     mx, my = distortion_maps(camera, post["k1"])
     rgb = cv2.remap(rgb_linear.astype(np.float32), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
     index = cv2.remap(index.astype(np.float32), mx, my, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
@@ -168,8 +216,10 @@ def instance_polygon(mask: np.ndarray, rules: dict = LABEL_RULES) -> tuple[np.nd
     cv2.fillPoly(recon, [np.rint(normalized * [w, h]).astype(np.int32)], 1)
     iou = float((recon & component).sum() / max(1, (recon | component).sum()))
     info["roundtrip_iou"] = iou
-    if iou < rules["min_roundtrip_iou"]:
-        raise SceneRejected(f"polygon round trip IoU {iou:.3f}")
+    perimeter = cv2.arcLength(contour, True)
+    tolerance = max(1 - rules["min_roundtrip_iou"], rules["roundtrip_boundary_px"] * perimeter / main_area)
+    if iou < 1 - tolerance:
+        raise SceneRejected(f"polygon round trip IoU {iou:.3f} (allowed {1 - tolerance:.3f})")
     return normalized, info
 
 
@@ -193,6 +243,7 @@ def labels_for_scene(scene: dict, index: np.ndarray, meshes: dict) -> tuple[list
         polygon, info = instance_polygon(visible)
         info.update({"class_id": obj["class_id"], "name": obj["name"], "pose": obj["pose"],
                      "contact": obj["contact"], "color_name": obj["color_name"],
+                     **({"size_level": obj["size_level"]} if "size_level" in obj else {}),
                      "silhouette_px": int(full.sum()),
                      "visible_fraction": float(visible.sum() / full.sum()) if full.sum() else 0.0})
         if polygon is not None:
@@ -222,15 +273,15 @@ def recipe_functions_sha256(source: str) -> str:
 
 def recipe_identity(cfg: dict) -> dict:
     return {"version": IDENTITY_VERSION, "config": cfg, "config_sha256": canonical_sha(cfg),
-            "sim_scene_sha256": digest(SCRIPTS / "sim_scene.py"),
+            "sim_scene_sha256": text_digest(SCRIPTS / "sim_scene.py"),
             "recipe_functions_sha256": recipe_functions_sha256(Path(__file__).read_text(encoding="utf-8")),
-            "camera_family_sha256": digest(ROOT / cfg["camera_family"]),
+            "camera_family_sha256": text_digest(ROOT / cfg["camera_family"]),
             "stl_sha256": sim_scene.mesh_digests(), "label_rules": LABEL_RULES,
             "tray_floor_index": TRAY_FLOOR_INDEX}
 
 
 def backend_identity(device: str, denoise_gpu: bool, workers: int) -> dict:
-    return {"blender_script_sha256": digest(SCRIPTS / "blender_render_scenes.py"), "device": device,
+    return {"blender_script_sha256": text_digest(SCRIPTS / "blender_render_scenes.py"), "device": device,
             "denoise_gpu": bool(denoise_gpu), "workers": int(workers)}
 
 
@@ -356,11 +407,13 @@ def finish_scene(out: Path, scene: dict, meshes: dict, revision: int = 0) -> Non
     render_dir = out / "_render"
     rgb = np.load(render_dir / f"{key}_rgb.npy")
     index = np.load(render_dir / f"{key}_index.npy").astype(np.int32)
+    depth_path = render_dir / f"{key}_depth.npy"
+    depth = np.load(depth_path).astype(np.float32) if depth_path.exists() else None
     done = json.loads((render_dir / f"{key}_done.json").read_text(encoding="utf-8"))
     record = {"key": key, "split": split, "scene_sha256": canonical_sha(scene), "render": done,
               "render_revision": revision}
     try:
-        jpeg, distorted_index, stats = post_process(rgb, index, scene)
+        jpeg, distorted_index, stats = post_process(rgb, index, scene, depth)
         lines, instances = labels_for_scene(scene, distorted_index, meshes)
     except SceneRejected as error:
         record.update(status="rejected", reason=str(error))
@@ -374,9 +427,11 @@ def finish_scene(out: Path, scene: dict, meshes: dict, revision: int = 0) -> Non
                       label_sha256=digest(label_path), instances=instances,
                       classes=[int(line.split()[0]) for line in lines],
                       camera_f_px=scene["camera"]["fx"], tray_variant=scene["tray"]["variant"],
-                      distractors=[d["kind"] for d in scene["distractors"]], **stats)
+                      distractors=[d["kind"] for d in scene["distractors"]],
+                      **({"near_field": [n["kind"] for n in scene["near_field"]]} if "near_field" in scene else {}),
+                      **stats)
     write_lf(out / "_records" / f"{key}.json", json.dumps(record, ensure_ascii=False) + "\n")
-    for suffix in ("rgb.npy", "index.npy", "done.json"):
+    for suffix in ("rgb.npy", "index.npy", "depth.npy", "done.json"):
         (render_dir / f"{key}_{suffix}").unlink(missing_ok=True)
 
 

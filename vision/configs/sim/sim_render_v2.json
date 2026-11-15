@@ -1,0 +1,11 @@
+{
+  "description": "Simulation line v2: as v1, plus the 2026-11-14 requirement that blocks come at 100/75/50/25% of the STL size mixed in one tray (shape only, no size grade), the cone printed at STL size (the small photographed cone is abandoned), thin-lens defocus of the near field from the depth pass, and unlabelled hands / remotes / dark blocks near the camera outside the tray (v1 false positives were all defocused near-field things at the bottom image corners). Training data only.",
+  "splits": {"train": 7200, "val": 720},
+  "render": {"samples": 32},
+  "seed": 20261114,
+  "instances": [1, 10],
+  "class_scale": {},
+  "size_levels": {"1.0": 1.0, "0.75": 1.0, "0.5": 1.0, "0.25": 1.0},
+  "near_field": {"probability": 0.55, "count": [1, 2], "kind_weights": [0.5, 0.3, 0.2], "height_mm": [0.0, 40.0], "attempts": 30, "reach_mm": [10.0, 40.0]},
+  "depth_of_field": {"focus_mm": [260.0, 600.0], "near_coc_px": [2.0, 10.0], "reference_mm": 190.0, "max_coc_px": 18.0}
+}

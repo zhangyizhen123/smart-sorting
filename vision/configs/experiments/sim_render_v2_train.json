@@ -1,0 +1,29 @@
+{
+  "name": "sim_render_v2_train",
+  "purpose": "仿真线 v2：只用渲染数据（dataset/sim_render_v2）训练单一 YOLO11n-seg。相对 v1 新增：物块按 STL 的 100/75/50/25% 四档混放（圆锥按 STL 尺寸），近处虚焦（由深度图做薄透镜模糊），以及画面底部托盘外或悬在物块上方的手、遥控器、深色块（不标注）。pilot_s01_v2 只有原尺寸物块，圆锥已弃用，所以只作诊断，主要看底角误报和空盘报警是否消失；多尺寸能力要等新的实拍会话来评估。",
+  "output": "runs/experiments/sim_render_v2_train",
+  "seed": 42,
+  "threads": 4,
+  "thresholds": [0.5, 0.75],
+  "suites": {
+    "pilot_s01_v2": {"dataset": "dataset/suites/pilot_s01_v2", "role": "diagnostic", "group_fields": ["session_group"], "independent": true}
+  },
+  "train": {
+    "data": "dataset/sim_render_v2/data.yaml",
+    "manifest": "dataset/sim_render_v2/manifest.jsonl",
+    "initial_model": "models/trained/stl_shape_v1/best.pt",
+    "epochs": 40, "patience": 15, "imgsz": 640, "batch": 8, "device": "0",
+    "threads": 4, "workers": 1, "cache": "none", "lr0": 0.001, "warmup_epochs": 2.0,
+    "focused": true, "no_amp": false
+  },
+  "candidates": {
+    "sim_v2_best": {"trained": "best", "settings": {"imgsz": 640, "conf": 0.25, "iou": 0.7, "device": 0, "retina_masks": true}},
+    "sim_v1_best": {"model": "runs/experiments/sim_render_v1_train/train/weights/best.pt",
+                    "settings": {"imgsz": 640, "conf": 0.25, "iou": 0.7, "device": 0, "retina_masks": true}},
+    "joint_v5": {"pipeline": "models/trained/stl_shape_joint_v4/pipeline.json"}
+  },
+  "comparisons": [
+    {"candidate": "sim_v2_best", "baseline": "sim_v1_best", "suite": "pilot_s01_v2", "unit": "image", "resamples": 2000},
+    {"candidate": "sim_v2_best", "baseline": "joint_v5", "suite": "pilot_s01_v2", "unit": "image", "resamples": 2000}
+  ]
+}

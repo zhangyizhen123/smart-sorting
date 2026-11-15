@@ -318,6 +318,112 @@ class AuditTest(FreezeTest):
             self.assertTrue(any("label hash mismatch" in p for p in summary["problems"]))
 
 
+class V2RecipeTest(unittest.TestCase):
+    """Size grades, near-field items and depth of field (sim_render_v2)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cfg = sim_scene.load_config(ROOT / "vision/configs/sim/sim_render_v2.json")
+        cls.sampler = sim_scene.SceneSampler(cls.cfg)
+        cls.scenes = [cls.sampler.sample("train", i) for i in range(60)]
+
+    def test_v1_config_draws_no_v2_fields(self):
+        scene = sim_scene.SceneSampler(sim_scene.load_config(ROOT / "vision/configs/sim/sim_render_v1.json")).sample("train", 3)
+        self.assertNotIn("near_field", scene)
+        self.assertNotIn("dof", scene["post"])
+        self.assertTrue(all("size_level" not in o for o in scene["objects"]))
+
+    def test_size_grades_cover_all_four_and_scale_follows(self):
+        seen = set()
+        lo, hi = self.cfg["scale_jitter"]
+        for scene in self.scenes:
+            for o in scene["objects"]:
+                seen.add(o["size_level"])
+                self.assertGreaterEqual(o["scale"], o["size_level"] * lo - 1e-9)
+                self.assertLessEqual(o["scale"], o["size_level"] * hi + 1e-9)
+        self.assertEqual(seen, {1.0, 0.75, 0.5, 0.25})
+
+    def test_near_field_enters_bottom_corners_and_never_meets_blocks(self):
+        count = lifted = 0
+        for scene in self.scenes:
+            tray, cam = scene["tray"], scene["camera"]
+            x0, x1, y0, y1 = tray["fence_inner"]
+            g = tray["fence_thickness"] + 5
+            fence = np.array([[x0 - g, y0 - g], [x1 + g, y0 - g], [x1 + g, y1 + g], [x0 - g, y1 + g]])
+            solid = [np.asarray(o["footprint"]) for o in scene["objects"]] +                 [np.asarray(d["footprint"]) for d in scene["distractors"]]
+            prints = []
+            for item in scene["near_field"]:
+                count += 1
+                rx0, rx1, ry0, ry1 = sim_scene._near_field_rect(item)       # front edge = sampled pixel
+                front = np.asarray(item["anchor"][:2]) +                     np.array([rx1 - item["reach_mm"], (ry0 + ry1) / 2]) @ sim_scene._yaw_matrix(item["yaw"])
+                uv, z = sim_scene.project(cam, [[front[0], front[1], item["anchor"][2]]])
+                self.assertGreater(z[0], 0)
+                self.assertGreater(uv[0, 1], 0.79 * cam["height"])          # bottom corners of the image
+                self.assertTrue(uv[0, 0] < 0.26 * cam["width"] or uv[0, 0] > 0.74 * cam["width"])
+                fp = sim_scene.near_field_footprint(item)
+                self.assertFalse(any(sim_scene.convex_overlap(fp, o) for o in solid + prints))
+                if sim_scene.convex_overlap(fp, fence):                     # over the fence: clear of its top
+                    self.assertGreaterEqual(item["anchor"][2], tray["plate_thickness"] + tray["fence_height"] + 10 - 1e-6)
+                    lifted += 1
+                prints.append(fp)
+                self.assertLessEqual(item["anchor"][2], tray["plate_thickness"] + 45 + 1e-6)
+        self.assertGreater(count, 10)
+        self.assertGreater(lifted, 0)
+
+    def test_small_block_round_trip_tolerates_boundary_loss(self):
+        """Some 25%-size silhouettes miss the flat 0.97 round trip; the perimeter allowance accepts them."""
+        strict = dict(rss.LABEL_RULES, roundtrip_boundary_px=0.0)
+        found = 0
+        for i in range(120):
+            scene = self.sampler.sample("train", i)
+            for o in scene["objects"]:
+                if o["size_level"] != 0.25:
+                    continue
+                sil = rss.distorted_silhouette(scene["camera"], sim_scene.object_triangles(o, self.sampler.meshes),
+                                               scene["post"]["k1"])
+                if sil.sum() < 150:
+                    continue
+                try:
+                    rss.instance_polygon(sil, strict)
+                except rss.SceneRejected:
+                    polygon, info = rss.instance_polygon(sil)
+                    self.assertIsNotNone(polygon)
+                    self.assertGreater(info["roundtrip_iou"], 0.9)
+                    found += 1
+            if found >= 2:
+                break
+        self.assertGreaterEqual(found, 2)
+
+    def test_dof_blur_circle_matches_sampled_near_blur(self):
+        for scene in self.scenes[:10]:
+            dof, fx = scene["post"]["dof"], scene["camera"]["fx"]
+            ref = self.cfg["depth_of_field"]["reference_mm"]
+            coc = fx * dof["aperture_mm"] * abs(ref - dof["focus_mm"]) / (dof["focus_mm"] * ref)
+            lo, hi = self.cfg["depth_of_field"]["near_coc_px"]
+            self.assertTrue(lo - 1e-6 <= coc <= hi + 1e-6)
+
+    def test_depth_of_field_sharp_at_focus_blurred_away(self):
+        rng = np.random.default_rng(0)
+        img = rng.random((60, 80, 3)).astype(np.float32)
+        dof = {"focus_mm": 300.0, "aperture_mm": 3.0, "max_coc_px": 12.0}
+        same = rss.depth_of_field(img, np.full((60, 80), 300.0, np.float32), 500.0, dof)
+        self.assertLess(float(np.abs(same - img).max()), 1e-5)
+        near = rss.depth_of_field(img, np.full((60, 80), 150.0, np.float32), 500.0, dof)   # c = 5 px
+        self.assertLess(float(near.std()), 0.5 * float(img.std()))
+        self.assertAlmostEqual(float(near.mean()), float(img.mean()), places=2)
+        scene = {"key": "k", "seed": 1, "camera": {"fx": 500.0}, "post": {"dof": dof}}
+        with self.assertRaises(ValueError):
+            rss.post_process(img, np.zeros((60, 80), np.int32), scene, None)
+
+    def test_text_digest_ignores_line_endings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp, "a.py"), Path(tmp, "b.py")
+            a.write_bytes(b"x = 1\ny = 2\n")
+            b.write_bytes(b"x = 1\r\ny = 2\r\n")
+            self.assertEqual(rss.text_digest(a), rss.text_digest(b))
+            self.assertNotEqual(rss.digest(a), rss.digest(b))
+
+
 class DetachedJobTest(unittest.TestCase):
     def test_alive_for_self_and_missing_pid(self):
         import os
