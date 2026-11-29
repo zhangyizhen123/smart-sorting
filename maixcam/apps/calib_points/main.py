@@ -26,6 +26,7 @@ import traceback
 from maix import app, camera, display, image, pinmap, time, touchscreen, uart
 
 import calib_math as cm
+import lift_math as lmath
 from stm32_link import LinkError, Stm32Link
 
 UART_DEV = "/dev/ttyS0"
@@ -90,6 +91,7 @@ def empty_data():
     return {"version": 1, "camera": [CAM_W, CAM_H], "points": [], "park_x10": None,
             "park_y10": None, "drop_x10": None, "drop_y10": None,
             "lift_safe_us": None, "lift_pick_us": None, "fit": None,
+            "lift_points": [], "lift": None,
             "note": "machine units are 0.1 mm, relative to the ZERO mark set at each power-on"}
 
 
@@ -176,7 +178,10 @@ def main():
     d = load_data()
     st = {"page": "jog", "step": 1, "lift": 1500, "grip": None, "hint": "",
           "photo": None, "tap": None, "refined": None, "pending": None,
-          "zero_t": 0, "test_target": None, "lim": True}
+          "zero_t": 0, "test_target": None, "lim": True, "lift_h": 30,
+          "lift_lo": LIFT_MIN_US, "lift_hi": LIFT_MAX_US}
+    if (d.get("lift") or {}).get("ok"):      # 升降已标定: 用拟合出的安全脉宽范围
+        st["lift_lo"], st["lift_hi"] = d["lift"]["us_safe_min"], d["lift"]["us_safe_max"]
 
     def hint(s):
         st["hint"] = s
@@ -197,7 +202,7 @@ def main():
         hint("STM32 no reply, check UART: %s" % e)
 
     def set_lift(us):
-        us = max(LIFT_MIN_US, min(LIFT_MAX_US, int(us)))
+        us = max(st["lift_lo"], min(st["lift_hi"], int(us)))
         delta = abs(us - st["lift"])
         link.servo(2, us)
         time.sleep_ms(int(delta / SLEW_US_PER_MS) + 150)   # 等舵机按斜坡走到位
@@ -215,6 +220,11 @@ def main():
     rows = [grid_row(PREV_H + 8 + i * 56, 50, 4, W) for i in range(4)]
     B_EXIT = (W - 96, 4, 90, 36)
     B_LIM = (W - 196, 4, 94, 36)     # 软限位开关: 投放孔等在 0~193 / -50~90 mm 之外时临时关掉
+    B_LCAL = (W - 296, 4, 94, 36)    # 升降标定页
+    LROWS = [grid_row(H - 172 + i * 56, 50, 4, W) for i in range(3)]
+    LNAMES = [["-20us", "+20us", "H-5", "H+5"],
+              ["H-1", "H+1", "REC", "UNDO"],
+              ["FIT", "", "", "BACK"]]
     STRIP = grid_row(H - 46, 42, 3, W)
 
     last_beat = last_pos = last_draw = 0
@@ -232,6 +242,8 @@ def main():
             return "EXIT"
         if hit(x, y, B_LIM):
             return "LIM"
+        if hit(x, y, B_LCAL):
+            return "LCAL"
         for ri, row in enumerate(rows):
             for ci, r in enumerate(row):
                 if hit(x, y, r):
@@ -251,9 +263,9 @@ def main():
 
     def lift_step(name, wait):
         us = st["lift"] + (LIFT_STEP_US if name == "LIFT+" else -LIFT_STEP_US)
-        us = max(LIFT_MIN_US, min(LIFT_MAX_US, us))
+        us = max(st["lift_lo"], min(st["lift_hi"], us))
         if us == st["lift"]:
-            hint("LIFT limit %d-%d us" % (LIFT_MIN_US, LIFT_MAX_US))
+            hint("LIFT limit %d-%d us" % (st["lift_lo"], st["lift_hi"]))
             return
         if wait:
             set_lift(us)
@@ -387,6 +399,9 @@ def main():
                         st["lim"] = want
                         hint("soft limit ON: X 0-193 Y -50-90 mm" if want
                              else "LIMIT OFF (+-300mm): no end switch, jog slowly!")
+                    elif name == "LCAL":
+                        st["page"] = "lift"
+                        hint("step lift, measure fingertip-to-tray mm, set H, REC")
                     elif name == "EXIT":
                         break
                     if name is not None:
@@ -424,6 +439,40 @@ def main():
                         sx, sy = x * CAM_W / W, y * CAM_H / H
                         st["tap"] = (sx, sy)
                         st["refined"] = refine_on_image(st["photo"], sx, sy)
+
+            elif st["page"] == "lift":
+                frame = cam.read()
+                if tap:
+                    lname = None
+                    for ri, row in enumerate(LROWS):
+                        for ci, r in enumerate(row):
+                            if hit(x, y, r):
+                                lname = LNAMES[ri][ci]
+                    if lname in ("-20us", "+20us"):
+                        set_lift(st["lift"] + (20 if lname == "+20us" else -20))
+                    elif lname in ("H-5", "H+5", "H-1", "H+1"):
+                        st["lift_h"] = max(0, min(120, st["lift_h"] + int(lname[1:])))
+                    elif lname == "REC":
+                        d["lift_points"] = [p for p in d["lift_points"] if p[0] != st["lift"]]
+                        d["lift_points"].append([st["lift"], st["lift_h"]])
+                        d["lift_points"].sort()
+                        save_data(d)
+                        hint("lift point %d us = %d mm (%d points)" % (st["lift"], st["lift_h"], len(d["lift_points"])))
+                    elif lname == "UNDO":
+                        if d["lift_points"]:
+                            d["lift_points"].pop()
+                            save_data(d)
+                    elif lname == "FIT":
+                        res = lmath.summarise([tuple(p) for p in d["lift_points"]])
+                        d["lift"] = res
+                        save_data(d)
+                        if res["ok"]:
+                            st["lift_lo"], st["lift_hi"] = res["us_safe_min"], res["us_safe_max"]
+                            hint("fit OK rms %.1f mm, safe %d-%d us" % (res["rms_mm"], res["us_safe_min"], res["us_safe_max"]))
+                        else:
+                            hint("fit rms %.1f mm > 2: re-measure, range unchanged" % res["rms_mm"])
+                    elif lname == "BACK":
+                        st["page"] = "jog"
 
             elif st["page"] == "test":
                 frame = cam.read()
@@ -465,7 +514,7 @@ def main():
 
         if now - last_draw > DRAW_MS:
             last_draw = now
-            disp.show(draw(W, H, st, d, link, frame, rows, B_EXIT, B_LIM, STRIP, PREV_W, PREV_H))
+            disp.show(draw(W, H, st, d, link, frame, rows, B_EXIT, B_LIM, STRIP, PREV_W, PREV_H, B_LCAL, LROWS, LNAMES))
         time.sleep_ms(15)
 
     jog_brake()
@@ -480,7 +529,7 @@ def main():
 
 
 # ---------------------------------------------------------------- 绘制
-def draw(W, H, st, d, link, frame, rows, B_EXIT, B_LIM, STRIP, PREV_W, PREV_H):
+def draw(W, H, st, d, link, frame, rows, B_EXIT, B_LIM, STRIP, PREV_W, PREV_H, B_LCAL=None, LROWS=(), LNAMES=()):
     canvas = image.Image(W, H)
     canvas.draw_rect(0, 0, W, H, image.COLOR_BLACK, -1)
     white, gray, green, red, yellow = (image.COLOR_WHITE, image.COLOR_GRAY, image.COLOR_GREEN,
@@ -521,6 +570,9 @@ def draw(W, H, st, d, link, frame, rows, B_EXIT, B_LIM, STRIP, PREV_W, PREV_H):
             canvas.draw_rect(B_LIM[0], B_LIM[1], B_LIM[2], B_LIM[3], red, -1)
             canvas.draw_string(B_LIM[0] + 6, B_LIM[1] + 12, "LIM OFF", white, 1)
             canvas.draw_string(tx, 226, "NO SOFT LIMIT - JOG SLOWLY", red, 1)
+        if B_LCAL is not None:
+            canvas.draw_rect(B_LCAL[0], B_LCAL[1], B_LCAL[2], B_LCAL[3], yellow, 2)
+            canvas.draw_string(B_LCAL[0] + 6, B_LCAL[1] + 12, "LIFT CAL", yellow, 1)
         labels = [["X-", "X+", "Y-", "Y+"],
                   ["STEP", "LIFT -", "LIFT +", "GRIP"],
                   ["REC PT", "SET PARK", "REC DROP", "REC PICK"],
@@ -530,6 +582,32 @@ def draw(W, H, st, d, link, frame, rows, B_EXIT, B_LIM, STRIP, PREV_W, PREV_H):
                 col = (image.COLOR_BLUE, green, yellow, white)[ri]
                 canvas.draw_rect(r[0], r[1], r[2], r[3], col, 2)
                 canvas.draw_string(r[0] + 8, r[1] + 16, labels[ri][ci], col, 1)
+    elif st["page"] == "lift":
+        if frame is not None:
+            canvas.draw_image(0, 0, frame.resize(PREV_W, PREV_H))
+        tx = PREV_W + 8
+        lf = d.get("lift") or {}
+        canvas.draw_string(tx, 6, "LIFT CAL", white, 2)
+        canvas.draw_string(tx, 40, "SP2 %d us  (range %d-%d)" % (st["lift"], st["lift_lo"], st["lift_hi"]), white, 1)
+        canvas.draw_string(tx, 60, "measured H = %d mm" % st["lift_h"], yellow, 2)
+        if lf.get("table"):
+            est = None
+            for u, mm in lf["table"]:
+                if abs(u - st["lift"]) <= 12:
+                    est = mm
+            canvas.draw_string(tx, 92, "model: %s mm  rms %.1f" % ("-" if est is None else "%.1f" % est, lf["rms_mm"]),
+                               green if lf.get("ok") else red, 1)
+        pts = d.get("lift_points") or []
+        canvas.draw_string(tx, 112, "points %d (need %d)" % (len(pts), lmath.MIN_POINTS), white, 1)
+        for i, p in enumerate(pts[-5:]):
+            canvas.draw_string(tx, 130 + i * 16, "%d us : %d mm" % (p[0], p[1]), gray, 1)
+        canvas.draw_string(8, PREV_H + 6, st["hint"][:70], yellow, 1)
+        canvas.draw_string(8, PREV_H + 26, "step 20us, stop if links flatten (<20 deg) or height stops changing", gray, 1)
+        for ri, row in enumerate(LROWS):
+            for ci, r in enumerate(row):
+                if LNAMES[ri][ci]:
+                    canvas.draw_rect(r[0], r[1], r[2], r[3], white, 2)
+                    canvas.draw_string(r[0] + 8, r[1] + 16, LNAMES[ri][ci], white, 1)
     else:
         img = st["photo"] if st["page"] == "tap" else frame
         if img is not None:

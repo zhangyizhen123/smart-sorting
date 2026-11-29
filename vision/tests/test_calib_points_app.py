@@ -353,6 +353,44 @@ class AppSmokeTest(unittest.TestCase):
         self.assertTrue(w.lim)
         self.assertIn("pos (-40, 0, 0)", log)     # position changes are logged
 
+    def test_lift_cal_page_records_fits_and_widens_range(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+        lk = importlib.import_module("lift_kinematics")
+        truth = (150.0, 18.0, 0.1)
+
+        def lrow(r, c):
+            g, n = 6, 4
+            w = (W - g * (n + 1)) // n
+            return (g + c * (w + g) + w // 2, H - 172 + r * 56 + 25)
+        script = [("tap", (W - 296 + 47, 22))]              # LIFT CAL
+        cur, hh = 1500, 30
+        for target in (1360, 1440, 1520, 1600, 1680):
+            while cur != target:
+                script.append(("tap", lrow(0, 1 if target > cur else 0)))
+                cur += 20 if target > cur else -20
+            h = int(round(lk.model(truth, target)))
+            while hh != h:
+                step = 5 if abs(h - hh) >= 5 else 1
+                d = step if h > hh else -step
+                script.append(("tap", lrow(0, 3) if d == 5 else lrow(0, 2) if d == -5 else
+                               lrow(1, 1) if d == 1 else lrow(1, 0)))
+                hh += d
+            script.append(("tap", lrow(1, 2)))              # REC
+        script += [("tap", lrow(2, 0))]                     # FIT
+        script += [("tap", lrow(2, 3))]                     # BACK
+        self.script = script
+        self._run_script()
+        sys.path.remove(str(Path(__file__).resolve().parents[2] / "scripts"))
+        data = json.loads(Path(self.app.DATA_PATH).read_text(encoding="utf-8"))
+        self.assertEqual([p[0] for p in data["lift_points"]], [1360, 1440, 1520, 1600, 1680])
+        lf = data["lift"]
+        self.assertTrue(lf["ok"], lf)
+        self.assertLess(lf["rms_mm"], 1.0)
+        self.assertLess(abs(lf["us_safe_min"] - 1350), 40)       # truth: beta 3..42 deg = 1350..1740 us
+        steps = [int(c.split(",")[1]) for c in self.world.sent if c.startswith("SP2,")]
+        self.assertTrue(all(abs(a - b) <= 20 for a, b in zip(steps, steps[1:])))   # never jumps
+        self.assertTrue(all(1300 <= u <= 1700 for u in steps))                     # old window before fit
+
     def _run_script(self):
         # Phase 1: queued touches; then the script, which needs gantry moves between taps.
         w = self.world
