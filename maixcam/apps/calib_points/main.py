@@ -172,7 +172,7 @@ def main():
     d = load_data()
     st = {"page": "jog", "step": 1, "lift": 1500, "grip": None, "hint": "",
           "photo": None, "tap": None, "refined": None, "pending": None,
-          "zero_t": 0, "test_target": None}
+          "zero_t": 0, "test_target": None, "lim": True}
 
     def hint(s):
         st["hint"] = s
@@ -210,9 +210,11 @@ def main():
     PREV_W, PREV_H = W // 2, H // 2
     rows = [grid_row(PREV_H + 8 + i * 56, 50, 4, W) for i in range(4)]
     B_EXIT = (W - 96, 4, 90, 36)
+    B_LIM = (W - 196, 4, 94, 36)     # 软限位开关: 投放孔等在 0~193 / -50~90 mm 之外时临时关掉
     STRIP = grid_row(H - 46, 42, 3, W)
 
     last_beat = last_pos = last_draw = 0
+    last_logged_pos = None
     was_pressed = False
     names = [["X-", "X+", "Y-", "Y+"],
              ["STEP", "LIFT-", "LIFT+", "GRIP"],
@@ -224,6 +226,8 @@ def main():
     def button_at(x, y):
         if hit(x, y, B_EXIT):
             return "EXIT"
+        if hit(x, y, B_LIM):
+            return "LIM"
         for ri, row in enumerate(rows):
             for ci, r in enumerate(row):
                 if hit(x, y, r):
@@ -252,28 +256,41 @@ def main():
                 log("JGS fail", e)
 
     def update_hold(cur, now):
-        prev = hold["name"]
+        prev, prev_state = hold["name"], hold["state"]
         if cur != prev:
+            # 先切换按键状态再发指令: 指令失败(ERR/超时)时不会在下一帧重发
+            hold.update({"name": cur, "t0": now, "state": 1 if cur in LIFT_KEYS else 0, "rep": now})
             if prev in DIR_KEYS:
-                if hold["state"] == 2:
-                    jog_brake()
+                if prev_state == 2:
+                    try:
+                        link.write("JGS")
+                    except Exception as e:
+                        log("JGS fail", e)
                     time.sleep_ms(80)
                     link.query_pos()
-                elif hold["state"] == 0:          # 短按松手 -> 走一步
+                elif prev_state == 0:             # 短按松手 -> 走一步
                     step10 = STEPS_10[st["step"]]
                     link.jog(prev[0], step10 if prev[1] == "+" else -step10)
                     link.query_pos()
-            hold.update({"name": cur, "t0": now, "state": 0, "rep": now})
             if cur in LIFT_KEYS:
                 lift_step(cur, wait=False)        # 按下立即走一格
-                hold["state"] = 1
             return
         if cur in DIR_KEYS and hold["state"] == 0 and now - hold["t0"] >= HOLD_MS:
             if not link.alive():
                 hint("LINK lost - not jogging")
+                hold["state"] = 3
                 return
-            link.write(CONT_CMD[cur])             # 按住 -> 连续走，STM32 回 OK
-            hold["state"] = 2
+            hold["state"] = 2                     # 按住 -> 连续走，STM32 回 OK
+            try:
+                link.command(CONT_CMD[cur], expect=("OK",), timeout_ms=600)
+            except LinkError as e:
+                jog_brake()
+                hold["state"] = 3                 # 本次按住不再重试，松手也不补单步
+                if "ERR" in str(e):
+                    hint("soft limit X 0-193 Y -50-90 mm. tap LIM to unlock" if st["lim"]
+                         else "STM32 refused %s" % CONT_CMD[cur])
+                else:
+                    hint("LINK lost - braked")
         elif cur in DIR_KEYS and hold["state"] == 2 and not link.alive(2500):
             jog_brake()                           # 串口断联时立即刹车
             hint("LINK lost - braked")
@@ -352,6 +369,12 @@ def main():
                         st["page"] = "test"
                         st["test_target"] = None
                         hint("tap anywhere: gripper moves there and lowers to PICK")
+                    elif name == "LIM":
+                        want = not st["lim"]
+                        link.command("LM1" if want else "LM0", timeout_ms=1000)
+                        st["lim"] = want
+                        hint("soft limit ON: X 0-193 Y -50-90 mm" if want
+                             else "LIMIT OFF (+-300mm): no end switch, jog slowly!")
                     elif name == "EXIT":
                         break
                     if name is not None:
@@ -404,7 +427,11 @@ def main():
                         hint("target (%.1f, %.1f) mm - check alignment" % (tgt[0] / 10.0, tgt[1] / 10.0))
         except LinkError as e:
             jog_brake()
-            hint("FAIL: %s" % e)
+            msg = str(e)
+            if msg.startswith("J") and "ERR" in msg and st["lim"]:
+                hint("soft limit X 0-193 Y -50-90 mm. tap LIM to unlock")
+            else:
+                hint("FAIL: %s" % msg)
         except Exception as e:
             jog_brake()
             hint("ERROR: %s" % e)
@@ -416,16 +443,21 @@ def main():
         if now - last_pos > POS_MS:
             last_pos = now
             link.write("PS")
+        if link.pos != last_logged_pos:
+            last_logged_pos = link.pos
+            log("pos", link.pos)
 
         if now - last_draw > DRAW_MS:
             last_draw = now
-            disp.show(draw(W, H, st, d, link, frame, rows, B_EXIT, STRIP, PREV_W, PREV_H))
+            disp.show(draw(W, H, st, d, link, frame, rows, B_EXIT, B_LIM, STRIP, PREV_W, PREV_H))
         time.sleep_ms(15)
 
     jog_brake()
     try:
         link.write("JGS")
         link.servo(1, 0)
+        if not st["lim"]:
+            link.command("LM1", timeout_ms=1000)   # 退出时恢复软限位
     except Exception:
         pass
     link.stop = True
@@ -433,7 +465,7 @@ def main():
 
 
 # ---------------------------------------------------------------- 绘制
-def draw(W, H, st, d, link, frame, rows, B_EXIT, STRIP, PREV_W, PREV_H):
+def draw(W, H, st, d, link, frame, rows, B_EXIT, B_LIM, STRIP, PREV_W, PREV_H):
     canvas = image.Image(W, H)
     canvas.draw_rect(0, 0, W, H, image.COLOR_BLACK, -1)
     white, gray, green, red, yellow = (image.COLOR_WHITE, image.COLOR_GRAY, image.COLOR_GREEN,
@@ -467,6 +499,13 @@ def draw(W, H, st, d, link, frame, rows, B_EXIT, STRIP, PREV_W, PREV_H):
         canvas.draw_string(tx, 208, st["hint"][34:68], yellow, 1)
         canvas.draw_rect(B_EXIT[0], B_EXIT[1], B_EXIT[2], B_EXIT[3], red, 2)
         canvas.draw_string(B_EXIT[0] + 14, B_EXIT[1] + 10, "EXIT", red, 2)
+        if st["lim"]:
+            canvas.draw_rect(B_LIM[0], B_LIM[1], B_LIM[2], B_LIM[3], green, 2)
+            canvas.draw_string(B_LIM[0] + 8, B_LIM[1] + 12, "LIM ON", green, 1)
+        else:
+            canvas.draw_rect(B_LIM[0], B_LIM[1], B_LIM[2], B_LIM[3], red, -1)
+            canvas.draw_string(B_LIM[0] + 6, B_LIM[1] + 12, "LIM OFF", white, 1)
+            canvas.draw_string(tx, 226, "NO SOFT LIMIT - JOG SLOWLY", red, 1)
         labels = [["X-", "X+", "Y-", "Y+"],
                   ["STEP", "LIFT -", "LIFT +", "GRIP"],
                   ["REC PT", "SET PARK", "REC DROP", "REC PICK"],
