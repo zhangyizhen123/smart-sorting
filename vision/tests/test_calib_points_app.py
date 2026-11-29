@@ -83,16 +83,30 @@ class World:
         self.touches = []   # list of (x, y) taps; each becomes press then release
         self.dots = []      # dots visible in the next camera frame
         self.exit = False
+        self.lim = True
+
+    def in_limits(self, x, y):
+        if self.lim:
+            return 0 <= x <= 1930 and -500 <= y <= 900
+        return -3000 <= x <= 3000 and -3000 <= y <= 3000
 
     def handle(self, line):
         self.sent.append(line)
         r = "ERR"
-        if line in ("EN", "MD", "LM1", "ZH"):
+        if line in ("EN", "MD", "LM0", "LM1", "ZH"):
             r = "OK"
             if line == "ZH":
                 self.x10 = self.y10 = 0
+            elif line.startswith("LM"):
+                self.lim = line == "LM1"
         elif line == "?":
             r = "READY"
+        elif line == "JGS":
+            r = "OK"
+        elif line.startswith("JG"):           # 固件: 已在限位 -> ERR
+            d = 1 if line[3] == "+" else -1
+            nx, ny = (self.x10 + d, self.y10) if line[2] == "X" else (self.x10, self.y10 + d)
+            r = "OK" if self.in_limits(nx, ny) else "ERR"
         elif line == "PS":
             r = "POS,%d,%d,0" % (self.x10, self.y10)
         elif line == "SQ":
@@ -104,16 +118,15 @@ class World:
         elif line.startswith("GX,"):
             _, x, y = line.split(",")
             x, y = int(x), int(y)
-            if 0 <= x <= 1930 and -500 <= y <= 900:
+            if self.in_limits(x, y):
                 self.x10, self.y10 = x, y
                 r = "DONE"
         elif line.startswith("JX") or line.startswith("JY"):
             d = int(line[2:])
-            if line[1] == "X":
-                self.x10 += d
-            else:
-                self.y10 += d
-            r = "DONE"
+            nx, ny = (self.x10 + d, self.y10) if line[1] == "X" else (self.x10, self.y10 + d)
+            if self.in_limits(nx, ny):        # 固件: 整步越界整条拒绝
+                self.x10, self.y10 = nx, ny
+                r = "DONE"
         self.rx += (r + "\n").encode()
 
 
@@ -303,6 +316,26 @@ class AppSmokeTest(unittest.TestCase):
         self.assertIn("JGS", w.sent[i + 1:])
         # the brake came from the link watchdog while still held, not from the release
         self.assertIn("LINK lost - braked", Path(self.app.LOG).read_text(encoding="utf-8"))
+
+    def test_lim_button_unlocks_and_restores_soft_limit(self):
+        w = self.world
+        lim_btn = (W - 196 + 47, 4 + 18)
+        self.script = [("tap", button(0, 0)),     # X- at x=0 -> STM32 ERR
+                       ("hold", button(0, 0), 40),  # hold X- at the limit -> one JGX-, ERR
+                       ("tap", lim_btn),          # LIM OFF -> LM0
+                       ("tap", button(0, 0)),     # X- now allowed
+                       ("tap", button(0, 0))]
+        self._run_script()
+        log = Path(self.app.LOG).read_text(encoding="utf-8")
+        self.assertIn("tap LIM to unlock", log)
+        before = w.sent[:w.sent.index("LM0")]
+        self.assertEqual(before.count("JX-20"), 1)   # a refused jog is not retried every frame
+        self.assertEqual(before.count("JGX-"), 1)
+        self.assertIn("LM0", w.sent)
+        self.assertEqual(w.x10, -40)              # two 2 mm steps past the old 0 limit
+        self.assertEqual(w.sent[-1], "LM1")       # restored on exit
+        self.assertTrue(w.lim)
+        self.assertIn("pos (-40, 0, 0)", log)     # position changes are logged
 
     def _run_script(self):
         # Phase 1: queued touches; then the script, which needs gantry moves between taps.
