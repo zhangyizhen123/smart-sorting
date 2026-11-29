@@ -1,0 +1,43 @@
+{
+  "name": "simreal_mix_v1",
+  "purpose": "仿真 + 实拍混合训练诊断实验（D-08）：训练集 dataset/suites/simreal_mix_v1（清单 SHA256 c35d3cd3…4056，只在 yhj 上有图片）= sim_render_v1 训练集按种子 42 随机抽 1500 张 + draft_boot_v2 实拍 67 张重复 5 次（实拍占 18%），验证用 67 张实拍原图。起点为仿真 80 轮 best.pt（SHA256 735096f0…3002）：上一轮仿真起点比首版起点高约 10 点，混合数据中保留渲染图是为了不冲淡三棱柱、五棱柱。每轮约 1835 张，比 simreal_ft_final_v1 的 67 张多很多，所以只训 60 轮（实拍图被看到的次数约为上轮的 2.5 倍）；workers 1 防止 yhj 内存不足。其余设置与 simreal_ft_final_v1 相同。评估集 s02_unseen30 只作诊断：标签多在 v2 草稿上审出，略偏向 v2；同一托盘 tray_v1，无空盘。",
+  "output": "runs/experiments/simreal_mix_v1",
+  "seed": 42,
+  "threads": 4,
+  "thresholds": [
+    0.5
+  ],
+  "suites": {
+    "s02_unseen30": {
+      "dataset": "dataset/_peek/s02_unseen30",
+      "role": "diagnostic"
+    }
+  },
+  "train": {
+    "data": "dataset/suites/simreal_mix_v1/data.yaml",
+    "manifest": "dataset/suites/simreal_mix_v1/manifest.jsonl",
+    "initial_model": "dataset/_peek/init/sim_v1_final.pt",
+    "epochs": 60,
+    "patience": 60,
+    "imgsz": 640,
+    "batch": 8,
+    "device": "0",
+    "threads": 4,
+    "workers": 1,
+    "cache": "none",
+    "lr0": 0.001,
+    "warmup_epochs": 3.0
+  },
+  "candidates": {
+    "mix_best": {
+      "trained": "best",
+      "settings": {
+        "imgsz": 640,
+        "conf": 0.25,
+        "iou": 0.7,
+        "device": 0,
+        "retina_masks": true
+      }
+    }
+  }
+}

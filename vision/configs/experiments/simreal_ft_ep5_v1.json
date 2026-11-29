@@ -1,0 +1,43 @@
+{
+  "name": "simreal_ft_ep5_v1",
+  "purpose": "仿真起点 + 实拍微调对照实验：起点为仿真线 sim_render_v1 训练第 5 轮时的 best.pt 快照（SHA256 9f6f6ce1…31a9；在 pilot_s01_v2 上 63.0%），实拍数据与设置与 draft_boot_v2_train 完全相同（draft_boot_v2：pilot_s01_v2 40 张 + train_s02 前 27 张已审，120 轮），只有起点权重不同。评估集为 train_s02 中 draft_boot_v1/v2 都没训练过的 30 张已审照片（dataset/_peek/s02_unseen30，313 个物块），只作诊断：标签多在 v2 草稿上审出，略偏向 v2；同一托盘 tray_v1。",
+  "output": "runs/experiments/simreal_ft_ep5_v1",
+  "seed": 42,
+  "threads": 4,
+  "thresholds": [
+    0.5
+  ],
+  "suites": {
+    "s02_unseen30": {
+      "dataset": "dataset/_peek/s02_unseen30",
+      "role": "diagnostic"
+    }
+  },
+  "train": {
+    "data": "dataset/suites/draft_boot_v2/data.yaml",
+    "manifest": "dataset/suites/draft_boot_v2/manifest.jsonl",
+    "initial_model": "dataset/_peek/init/sim_v1_ep5.pt",
+    "epochs": 120,
+    "patience": 120,
+    "imgsz": 640,
+    "batch": 8,
+    "device": "0",
+    "threads": 4,
+    "workers": 0,
+    "cache": "none",
+    "lr0": 0.001,
+    "warmup_epochs": 3.0
+  },
+  "candidates": {
+    "ft_best": {
+      "trained": "best",
+      "settings": {
+        "imgsz": 640,
+        "conf": 0.25,
+        "iou": 0.7,
+        "device": 0,
+        "retina_masks": true
+      }
+    }
+  }
+}

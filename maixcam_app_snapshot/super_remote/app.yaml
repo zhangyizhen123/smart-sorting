@@ -1,0 +1,8 @@
+id: super_remote
+name: Super Remote
+name[zh]: 超级遥控器
+version: 1.4.0
+icon: icon.png
+author: user
+desc: Remote for X/Y gantry and 60-degree turntable through STM32
+desc[zh]: 三轴遥控：X/Y 天车 + 转盘每次 60°，经 STM32 控制三台 PD42S1
