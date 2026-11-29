@@ -1,0 +1,8 @@
+id: repeat_test
+name: Repeat Test
+name[zh]: 重复定位测试
+version: 0.1.0
+icon: icon.png
+author: user
+desc: Gantry repeatability test at high lift (about 3 minutes), photos for analyze_repeat.py
+desc[zh]: 天车高位往返约 3 分钟，拍照测重复定位误差
