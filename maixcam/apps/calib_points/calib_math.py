@@ -21,7 +21,7 @@ def _solve(matrix, vector):
     for col in range(n):
         pivot = max(range(col, n), key=lambda r: abs(a[r][col]))
         if abs(a[pivot][col]) < 1e-12:
-            raise ValueError("标定点退化（共线或重复），请换位置重新取点")
+            raise ValueError("degenerate points (collinear or repeated), re-pick")
         a[col], a[pivot] = a[pivot], a[col]
         scale = a[col][col]
         a[col] = [v / scale for v in a[col]]
@@ -46,7 +46,7 @@ def _apply(m, p):
     x, y = p
     w = m[6] * x + m[7] * y + m[8]
     if abs(w) < 1e-12:
-        raise ValueError("像素点落在单应变换的地平线上")
+        raise ValueError("pixel at homography horizon")
     return ((m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w)
 
 
@@ -58,7 +58,7 @@ def _inv(m):
     a, b, c, d, e, f, g, h, i = m
     det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
     if abs(det) < 1e-15:
-        raise ValueError("矩阵不可逆")
+        raise ValueError("matrix not invertible")
     return tuple(v / det for v in (
         e * i - f * h, c * h - b * i, b * f - c * e,
         f * g - d * i, a * i - c * g, c * d - a * f,
@@ -68,9 +68,9 @@ def _inv(m):
 def fit_homography(pixels, machine_mm):
     """Least-squares homography (normalised DLT, h33 = 1) from >= 4 pairs."""
     if len(pixels) != len(machine_mm):
-        raise ValueError("像素点与天车坐标数量不一致")
+        raise ValueError("pixel / machine point count mismatch")
     if len(pixels) < MIN_POINTS:
-        raise ValueError("至少需要 %d 个标定点" % MIN_POINTS)
+        raise ValueError("need at least %d points" % MIN_POINTS)
     tp = _normaliser(pixels)
     tm = _normaliser(machine_mm)
     src = [_apply(tp, p) for p in pixels]

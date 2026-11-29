@@ -121,7 +121,7 @@ class Stm32Link:
                 elif line in expect:
                     return line
             self.sleep_ms(5)
-        raise LinkError("%s -> 超时（%d ms 内无应答）" % (s, timeout_ms))
+        raise LinkError("%s -> timeout (no reply in %d ms)" % (s, timeout_ms))
 
     def query_pos(self, timeout_ms=1000):
         self.command("PS", prefix="POS,", timeout_ms=timeout_ms)

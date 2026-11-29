@@ -306,5 +306,21 @@ class AppSmokeTest(unittest.TestCase):
         w.handle = orig_handle
 
 
+
+
+class AsciiScreenTextTest(unittest.TestCase):
+    """MaixCAM's default font has no CJK glyphs (they render as '?'),
+    so every non-docstring string literal in the app must be ASCII."""
+
+    def test_string_literals_are_ascii(self):
+        import io
+        import tokenize
+        for name in ("main.py", "stm32_link.py", "calib_math.py"):
+            src = (APP_DIR / name).read_text(encoding="utf-8")
+            for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+                if tok.type == tokenize.STRING and not tok.string.startswith('"' * 3):
+                    self.assertTrue(tok.string.isascii(), "%s:%d %s" % (name, tok.start[0], tok.string))
+
+
 if __name__ == "__main__":
     unittest.main()

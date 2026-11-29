@@ -78,7 +78,7 @@ def empty_data():
     return {"version": 1, "camera": [CAM_W, CAM_H], "points": [], "park_x10": None,
             "park_y10": None, "drop_x10": None, "drop_y10": None,
             "lift_safe_us": None, "lift_pick_us": None, "fit": None,
-            "note": "machine 坐标单位 0.1 mm，相对每次开机 ZERO 设定的零点标记"}
+            "note": "machine units are 0.1 mm, relative to the ZERO mark set at each power-on"}
 
 
 def load_data():
@@ -175,14 +175,14 @@ def main():
         try:
             link.command(c, timeout_ms=1000)
         except LinkError as e:
-            hint("初始化 %s 失败: %s" % (c, e))
+            hint("init %s failed: %s" % (c, e))
     try:
         sv = link.query_sv()
         if sv and sv[1]:
             st["lift"] = sv[1]
         link.query_pos()
     except LinkError as e:
-        hint("STM32 无应答，检查串口: %s" % e)
+        hint("STM32 no reply, check UART: %s" % e)
 
     def set_lift(us):
         us = max(LIFT_MIN_US, min(LIFT_MAX_US, int(us)))
@@ -193,7 +193,7 @@ def main():
 
     def go_safe_then(x10, y10):
         if d["lift_safe_us"] is None:
-            raise LinkError("先「记录安全高度」")
+            raise LinkError("record SAFE height first")
         set_lift(d["lift_safe_us"])
         link.move_abs(x10, y10)
         link.query_pos()
@@ -243,38 +243,38 @@ def main():
                         p = link.query_pos()
                         d["park_x10"], d["park_y10"] = p[0], p[1]
                         save_data(d)
-                        hint("停靠点 = (%.1f, %.1f) mm" % (p[0] / 10.0, p[1] / 10.0))
+                        hint("PARK = (%.1f, %.1f) mm" % (p[0] / 10.0, p[1] / 10.0))
                     elif name == "SAFE":
                         d["lift_safe_us"] = st["lift"]
                         save_data(d)
-                        hint("安全高度 = %d us" % st["lift"])
+                        hint("SAFE height = %d us" % st["lift"])
                     elif name == "PICK":
                         d["lift_pick_us"] = st["lift"]
                         save_data(d)
-                        hint("抓取高度 = %d us" % st["lift"])
+                        hint("PICK height = %d us" % st["lift"])
                     elif name == "DROP":
                         p = link.query_pos()
                         d["drop_x10"], d["drop_y10"] = p[0], p[1]
                         save_data(d)
-                        hint("投放孔 = (%.1f, %.1f) mm" % (p[0] / 10.0, p[1] / 10.0))
+                        hint("DROP = (%.1f, %.1f) mm" % (p[0] / 10.0, p[1] / 10.0))
                     elif name == "UNDO":
                         if d["points"]:
                             d["points"].pop()
                             refit(d)
                             save_data(d)
-                            hint("已撤销最后一个点，剩 %d 个" % len(d["points"]))
+                            hint("last point removed, %d left" % len(d["points"]))
                     elif name == "ZERO":
                         if now - st["zero_t"] < 2000:
                             link.command("ZH")
                             link.query_pos()
                             st["zero_t"] = 0
-                            hint("已把当前位置设为零点（标定基于这个零点标记）")
+                            hint("ZERO set here (calib uses this mark)")
                         else:
                             st["zero_t"] = now
-                            hint("2 秒内再按一次 ZERO 确认设零点")
+                            hint("press ZERO again within 2 s to confirm")
                     elif name == "REC":
                         if d["park_x10"] is None:
-                            raise LinkError("先「设停靠点」")
+                            raise LinkError("set PARK first")
                         p = link.query_pos()
                         st["pending"] = {"machine_x10": p[0], "machine_y10": p[1],
                                          "lift_us": st["lift"]}
@@ -282,16 +282,16 @@ def main():
                         st["photo"] = fresh_frame(cam)
                         st["tap"] = st["refined"] = None
                         st["page"] = "tap"
-                        hint("在照片上点刚才的圆点，然后「确认」")
+                        hint("tap the dot on the photo, then OK")
                     elif name == "TEST":
                         if not (d.get("fit") or {}).get("matrix"):
-                            raise LinkError("至少需要 %d 个点才能测试" % cm.MIN_POINTS)
+                            raise LinkError("need %d points before TEST" % cm.MIN_POINTS)
                         if d["lift_pick_us"] is None:
-                            raise LinkError("先「记录抓取高度」")
+                            raise LinkError("record PICK height first")
                         go_safe_then(d["park_x10"], d["park_y10"])
                         st["page"] = "test"
                         st["test_target"] = None
-                        hint("点画面任意位置，夹爪会过去并降到抓取高度")
+                        hint("tap anywhere: gripper moves there and lowers to PICK")
                     elif name == "EXIT":
                         break
                     time.sleep_ms(60)
@@ -314,12 +314,12 @@ def main():
                             refit(d)
                             save_data(d)
                             st["page"] = "jog"
-                            hint("第 %d 个点已记录%s" % (n, "" if pt["refined"] else "（未找到圆点，用点选位置）"))
+                            hint("point %d saved%s" % (n, "" if pt["refined"] else " (dot not found, using tap)"))
                         elif hit(x, y, STRIP[1]):
                             st["tap"] = st["refined"] = None
                         elif hit(x, y, STRIP[2]):
                             st["page"] = "jog"
-                            hint("已放弃这个点")
+                            hint("point discarded")
                     else:
                         sx, sy = x * CAM_W / W, y * CAM_H / H
                         st["tap"] = (sx, sy)
@@ -340,11 +340,11 @@ def main():
                         st["test_target"] = (sx, sy, tgt)
                         go_safe_then(tgt[0], tgt[1])
                         set_lift(d["lift_pick_us"])
-                        hint("目标 (%.1f, %.1f) mm，看夹爪是否对准" % (tgt[0] / 10.0, tgt[1] / 10.0))
+                        hint("target (%.1f, %.1f) mm - check alignment" % (tgt[0] / 10.0, tgt[1] / 10.0))
         except LinkError as e:
-            hint("失败: %s" % e)
+            hint("FAIL: %s" % e)
         except Exception as e:
-            hint("异常: %s" % e)
+            hint("ERROR: %s" % e)
             log(traceback.format_exc())
 
         if now - last_beat > HEART_MS:
@@ -389,23 +389,23 @@ def draw(W, H, st, d, link, frame, rows, B_EXIT, STRIP, PREV_W, PREV_H):
         canvas.draw_string(tx, 44, "X %.1f  Y %.1f mm" % (pos[0] / 10.0, pos[1] / 10.0), white, 1)
         canvas.draw_string(tx, 64, "LIFT %d us  STEP %.1f mm" % (st["lift"], STEPS_10[st["step"]] / 10.0), white, 1)
         canvas.draw_string(tx, 84, "LINK", green if link.alive() else red, 1)
-        canvas.draw_string(tx, 104, "点数 %d" % len(d["points"]), white, 1)
+        canvas.draw_string(tx, 104, "points %d" % len(d["points"]), white, 1)
         if fit.get("loo_rms_mm") is not None:
             col = green if fit["loo_max_mm"] < 2.0 else (yellow if fit["loo_max_mm"] < 4.0 else red)
-            canvas.draw_string(tx, 124, "留一误差 %.2f / 最大 %.2f mm" % (fit["loo_rms_mm"], fit["loo_max_mm"]), col, 1)
+            canvas.draw_string(tx, 124, "LOO err %.2f / max %.2f mm" % (fit["loo_rms_mm"], fit["loo_max_mm"]), col, 1)
         elif fit.get("error"):
             canvas.draw_string(tx, 124, fit["error"][:40], red, 1)
-        canvas.draw_string(tx, 144, "安全 %s  抓取 %s us" % (d["lift_safe_us"], d["lift_pick_us"]), gray, 1)
-        canvas.draw_string(tx, 164, "停靠 %s  投放 %s" % (
+        canvas.draw_string(tx, 144, "SAFE %s  PICK %s us" % (d["lift_safe_us"], d["lift_pick_us"]), gray, 1)
+        canvas.draw_string(tx, 164, "PARK %s  DROP %s" % (
             "OK" if d["park_x10"] is not None else "-", "OK" if d["drop_x10"] is not None else "-"), gray, 1)
         canvas.draw_string(tx, 190, st["hint"][:34], yellow, 1)
         canvas.draw_string(tx, 208, st["hint"][34:68], yellow, 1)
         canvas.draw_rect(B_EXIT[0], B_EXIT[1], B_EXIT[2], B_EXIT[3], red, 2)
         canvas.draw_string(B_EXIT[0] + 14, B_EXIT[1] + 10, "EXIT", red, 2)
         labels = [["X-", "X+", "Y-", "Y+"],
-                  ["步长", "降 -", "升 +", "夹爪"],
-                  ["记录点", "设停靠点", "记录投放孔", "记录抓取高度"],
-                  ["记录安全高度", "撤销末点", "测试", "ZERO x2"]]
+                  ["STEP", "LIFT -", "LIFT +", "GRIP"],
+                  ["REC PT", "SET PARK", "REC DROP", "REC PICK"],
+                  ["REC SAFE", "UNDO", "TEST", "ZERO x2"]]
         for ri, row in enumerate(rows):
             for ci, r in enumerate(row):
                 col = (image.COLOR_BLUE, green, yellow, white)[ri]
@@ -420,12 +420,12 @@ def draw(W, H, st, d, link, frame, rows, B_EXIT, STRIP, PREV_W, PREV_H):
                 canvas.draw_cross(int(st["tap"][0] * sx), int(st["tap"][1] * sy), yellow, 10, 1)
             if st["refined"]:
                 canvas.draw_cross(int(st["refined"][0] * sx), int(st["refined"][1] * sy), green, 14, 2)
-            labels = (("确认", green), ("重选", yellow), ("放弃", red))
+            labels = (("OK", green), ("RETRY", yellow), ("CANCEL", red))
         else:
             t = st["test_target"]
             if t:
                 canvas.draw_cross(int(t[0] * sx), int(t[1] * sy), green, 14, 2)
-            labels = (("抬起", green), ("", gray), ("返回", red))
+            labels = (("LIFT UP", green), ("", gray), ("BACK", red))
         canvas.draw_string(8, 8, st["hint"][:60], yellow, 1)
         for r, (txt, col) in zip(STRIP, labels):
             if txt:
