@@ -499,7 +499,22 @@ def build_train_command(root: Path, train: dict, out: Path, seed: int) -> list[s
     return command
 
 
-def run_training(root: Path, train: dict, out: Path, seed: int, runner=None) -> dict:
+def build_resume_command(train: dict, last: Path) -> list[str]:
+    """Continue an interrupted run from its last.pt; Ultralytics restores data, epochs and optimizer from it."""
+    return [sys.executable, str(SCRIPTS / "train_seg.py"), "--data", "unused-on-resume", "--model", str(last),
+            "--resume", "--device", str(train.get("device", "cpu")), "--workers", str(train.get("workers", 0)),
+            "--threads", str(train.get("threads", 2))]
+
+
+def checkpoint_finished(path: Path) -> bool:
+    """Ultralytics strips the optimizer and writes epoch -1 into last.pt once training has finished."""
+    import torch
+    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+    return checkpoint.get("epoch", -1) == -1
+
+
+def run_training(root: Path, train: dict, out: Path, seed: int, runner=None, resume_partial: bool = False,
+                 finished=None) -> dict:
     marker = out / "train_complete.json"
     if marker.exists():
         done = json.loads(marker.read_text(encoding="utf-8"))
@@ -507,16 +522,31 @@ def run_training(root: Path, train: dict, out: Path, seed: int, runner=None) -> 
             if digest(out / "train" / "weights" / f"{kind}.pt") != done[f"{kind}_sha256"]:
                 raise ValueError("Trained checkpoint changed after training")
         return done
+    last = out / "train" / "weights" / "last.pt"
+    resumes = []
     if (out / "train").exists():
-        raise FileExistsError(f"Partial training directory exists: {out / 'train'}; inspect before resuming")
-    command = build_train_command(root, train, out, seed)
-    started = now()
-    if runner is None:
-        with (out / "train.log").open("w", encoding="utf-8") as log:
-            subprocess.run(command, cwd=root, stdout=log, stderr=subprocess.STDOUT, check=True)
+        if not resume_partial:
+            raise FileExistsError(f"Partial training directory exists: {out / 'train'}; inspect before resuming")
+        if not last.exists():
+            raise FileExistsError(f"Partial training directory has no last.pt to resume: {out / 'train'}")
+        state_path = out / "train_resumes.json"
+        resumes = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else []
+        command = None if (finished or checkpoint_finished)(last) else build_resume_command(train, last)
+        resumes.append({"at": now(), "action": "resume" if command else "already_finished"})
+        write_json(state_path, resumes)
     else:
-        runner(command, out)
-    done = {"command": command[1:], "started_at": started, "finished_at": now()}
+        command = build_train_command(root, train, out, seed)
+    started = now()
+    if command is not None:
+        if runner is None:
+            with (out / "train.log").open("a" if resumes else "w", encoding="utf-8") as log:
+                subprocess.run(command, cwd=root, stdout=log, stderr=subprocess.STDOUT, check=True)
+        else:
+            runner(command, out)
+    first = build_train_command(root, train, out, seed)
+    done = {"command": first[1:], "started_at": started, "finished_at": now()}
+    if resumes:
+        done["resumes"] = resumes
     for kind in ("best", "last"):
         path = out / "train" / "weights" / f"{kind}.pt"
         if not path.exists():
@@ -544,7 +574,8 @@ def claim_sealed(root: Path, experiment: str, suite_name: str, manifest_sha: str
 # ----------------------------------------------------------------------------- run
 
 
-def run(config_path: Path, root: Path = ROOT, predictor_factory=None, train_runner=None, quiet: bool = False) -> dict:
+def run(config_path: Path, root: Path = ROOT, predictor_factory=None, train_runner=None, quiet: bool = False,
+        resume_partial: bool = False) -> dict:
     root = root.resolve()
     cfg = load_config(config_path)
     out = inside(root, cfg["output"])
@@ -573,7 +604,8 @@ def run(config_path: Path, root: Path = ROOT, predictor_factory=None, train_runn
     else:
         out.mkdir(parents=True, exist_ok=True)
         write_json(identity_path, {**experiment, "created_at": now()})
-    training = run_training(root, cfg["train"], out, seed, train_runner) if "train" in cfg else None
+    training = (run_training(root, cfg["train"], out, seed, train_runner, resume_partial=resume_partial)
+                if "train" in cfg else None)
     for name, spec in cfg["suites"].items():
         if spec.get("role") == "sealed_test":
             claim_sealed(root, cfg["name"], name, suites[name][1]["manifest_sha256"])
@@ -684,6 +716,8 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     run_parser = commands.add_parser("run")
     run_parser.add_argument("--config", type=Path, required=True)
+    run_parser.add_argument("--resume-partial", action="store_true",
+                            help="continue an interrupted training run from its last.pt instead of refusing")
     suite = commands.add_parser("freeze-suite")
     suite.add_argument("--images", type=Path, required=True)
     suite.add_argument("--labels", type=Path, required=True)
@@ -692,7 +726,7 @@ def main() -> None:
     suite.add_argument("--group", required=True, help="leakage group, e.g. the capture session id")
     args = parser.parse_args()
     if args.command == "run":
-        report = run(args.config)
+        report = run(args.config, resume_partial=args.resume_partial)
         output = inside(ROOT, load_config(args.config)["output"])
         print(json.dumps({"report": (output / "report.md").as_posix(), "selection": report["selection"],
                           "all_gates_passed": report["all_gates_passed"]}, ensure_ascii=False))

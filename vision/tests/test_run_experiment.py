@@ -334,6 +334,52 @@ class ExperimentTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.run_exp(self.train_cfg(), train_runner=lambda c, o: None)
 
+    def test_interrupted_training_resumes_from_last_checkpoint(self):
+        self.write_train_manifest([{'image_sha256': '0' * 64, 'group_id': 'train_g'}])
+        weights = self.root / 'runs/experiments/exp_test/train/weights'
+        commands = []
+
+        def interrupted(command, out):
+            commands.append(command)
+            weights.mkdir(parents=True)
+            (weights / 'last.pt').write_bytes(b'epoch3')
+            raise RuntimeError('unplugged')
+
+        with self.assertRaises(RuntimeError):
+            self.run_exp(self.train_cfg(), train_runner=interrupted)
+
+        def resumed(command, out):
+            commands.append(command)
+            (weights / 'best.pt').write_bytes(b'best')
+            (weights / 'last.pt').write_bytes(b'last')
+
+        original = rx.checkpoint_finished
+        rx.checkpoint_finished = lambda path: False
+        try:
+            report = self.run_exp(self.train_cfg(), train_runner=resumed, resume_partial=True)
+        finally:
+            rx.checkpoint_finished = original
+        self.assertIn('--resume', commands[1])
+        self.assertEqual(commands[1][commands[1].index('--model') + 1], str(weights / 'last.pt'))
+        self.assertEqual(report['training']['best_sha256'], hashlib.sha256(b'best').hexdigest())
+        self.assertEqual([r['action'] for r in report['training']['resumes']], ['resume'])
+
+    def test_resume_skips_training_that_already_finished(self):
+        self.write_train_manifest([{'image_sha256': '0' * 64, 'group_id': 'train_g'}])
+        weights = self.root / 'runs/experiments/exp_test/train/weights'
+        weights.mkdir(parents=True)
+        (weights / 'best.pt').write_bytes(b'best')
+        (weights / 'last.pt').write_bytes(b'last')
+        calls = []
+        original = rx.checkpoint_finished
+        rx.checkpoint_finished = lambda path: True
+        try:
+            report = self.run_exp(self.train_cfg(), train_runner=lambda c, o: calls.append(c), resume_partial=True)
+        finally:
+            rx.checkpoint_finished = original
+        self.assertEqual(calls, [])
+        self.assertEqual([r['action'] for r in report['training']['resumes']], ['already_finished'])
+
     def test_freeze_suite_copies_and_hashes(self):
         images, labels = self.root / 'new/images', self.root / 'new/labels'
         images.mkdir(parents=True)
