@@ -1,0 +1,52 @@
+{
+ "description": "Smoke test of the v2 recipe (size grades, near field, depth of field): a handful of scenes to check labels and look.",
+ "splits": {
+  "train": 8,
+  "val": 2
+ },
+ "render": {
+  "samples": 32
+ },
+ "seed": 20261114,
+ "instances": [
+  1,
+  10
+ ],
+ "class_scale": {},
+ "size_levels": {
+  "1.0": 1.0,
+  "0.75": 1.0,
+  "0.5": 1.0,
+  "0.25": 1.0
+ },
+ "near_field": {
+  "probability": 0.55,
+  "count": [
+   1,
+   2
+  ],
+  "kind_weights": [
+   0.5,
+   0.3,
+   0.2
+  ],
+  "height_mm": [
+   0.0,
+   40.0
+  ],
+  "attempts": 30,
+  "reach_mm": [10.0, 40.0]
+ },
+ "depth_of_field": {
+  "focus_mm": [
+   260.0,
+   600.0
+  ],
+  "near_coc_px": [
+   2.0,
+   10.0
+  ],
+  "reference_mm": 190.0,
+  "max_coc_px": 18.0
+ }
+}

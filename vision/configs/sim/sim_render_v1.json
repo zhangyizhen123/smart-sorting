@@ -1,0 +1,6 @@
+{
+  "description": "Simulation line v1: perspective camera family fitted to the pilot_s01 empty-tray edges (estimate, focal 440-600 px, pitch 49-58 deg), rendered tray_v1 and shortened tray, Cycles lighting with soft area lights, stable poses with contact, wide colour coverage, distractors. Training data only.",
+  "splits": {"train": 6000, "val": 600},
+  "render": {"samples": 32},
+  "seed": 20261108
+}

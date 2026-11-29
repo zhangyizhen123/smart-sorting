@@ -1,0 +1,753 @@
+{
+  "name": "sim_render_v1_train",
+  "purpose": "仿真线 v1：只用渲染数据（dataset/sim_render_v1，Blender Cycles，透视相机按 pilot_s01 空盘边沿估计）训练单一 YOLO11n-seg，在真实照片 pilot_s01_v2（40 张、93 个物块，从未参与仿真线训练）上评估，并与 V5、首版在同一批图上配对比较。pilot_s01_v2 只作诊断：它的 4 张空盘照片被用来读取托盘边沿位置以估计相机，像素没有进入渲染或训练。",
+  "generated_at": "2026-11-12T12:44:56.418868+00:00",
+  "experiment_sha256": "4e9f83ccc9eaa9c3c07719bcfa0ba1569da64b3238fd22469727452ad39024b9",
+  "training": {
+    "command": [
+      "D:\\sorting\\sim-line\\vision\\scripts\\train_seg.py",
+      "--data",
+      "D:\\sorting\\sim-line\\dataset\\sim_render_v1\\data.yaml",
+      "--model",
+      "D:\\sorting\\sim-line\\models\\trained\\stl_shape_v1\\best.pt",
+      "--project",
+      "D:\\sorting\\sim-line\\runs\\experiments\\sim_render_v1_train",
+      "--name",
+      "train",
+      "--epochs",
+      "80",
+      "--imgsz",
+      "640",
+      "--batch",
+      "8",
+      "--device",
+      "0",
+      "--threads",
+      "4",
+      "--workers",
+      "1",
+      "--cache",
+      "none",
+      "--seed",
+      "42",
+      "--lr0",
+      "0.001",
+      "--patience",
+      "25",
+      "--warmup-epochs",
+      "2.0",
+      "--focused"
+    ],
+    "started_at": "2026-11-12T09:13:28.063302+00:00",
+    "finished_at": "2026-11-12T12:44:29.149475+00:00",
+    "best_sha256": "735096f0e2a2e903f5049263fb7c43ca73d02355a37cfeb20a66f3dc681c3002",
+    "last_sha256": "fcd4e97769a23d1d9d5f3044222945f660bc16fd9419f195835a73e29aab63de"
+  },
+  "candidates": {
+    "sim_v1_best": {
+      "kind": "trained",
+      "path": "train/weights/best.pt",
+      "model_sha256": "735096f0e2a2e903f5049263fb7c43ca73d02355a37cfeb20a66f3dc681c3002",
+      "settings": {
+        "imgsz": 640,
+        "conf": 0.25,
+        "iou": 0.7,
+        "device": 0,
+        "retina_masks": true
+      }
+    },
+    "joint_v5": {
+      "kind": "pipeline",
+      "path": "models/trained/stl_shape_joint_v4/pipeline.json",
+      "pipeline_sha256": "e741dd38fa1ce22ec04b4fbc5d34b9a53dd8d6be0950d44936db7d1e02fd84ed"
+    },
+    "first_version": {
+      "kind": "model",
+      "path": "models/trained/stl_shape_v1/best.pt",
+      "model_sha256": "5c7dd29d84c0b71b3110ca0da0f101210648e85b7e9badded00c2ab09f3b057e",
+      "settings": {
+        "imgsz": 320,
+        "conf": 0.25,
+        "iou": 0.7,
+        "device": "cpu",
+        "agnostic_nms": false,
+        "retina_masks": true
+      }
+    }
+  },
+  "suites": {
+    "pilot_s01_v2": {
+      "dataset": "dataset/suites/pilot_s01_v2",
+      "manifest_sha256": "13a81002676423fa4ff909af1529828bfcdaeeef0e99e2ede5e246b8bfd131d6",
+      "rows": 40,
+      "role": "diagnostic"
+    }
+  },
+  "summaries": {
+    "sim_v1_best": {
+      "pilot_s01_v2": {
+        "images": 40,
+        "instances": 93,
+        "strict_instance_score": 0.4935897435897436,
+        "missed_instances": 0,
+        "duplicate_detections": 2,
+        "spurious_detections": 63,
+        "false_positives_per_image": 1.575,
+        "whole_scene_accuracy": 0.0,
+        "empty_images": 4,
+        "empty_images_with_detections": 4,
+        "empty_image_alarm_rate": 1.0,
+        "boundary_iou_with_unmatched_zero": 0.766529786883532,
+        "geometry": {
+          "matched_instances": 93,
+          "truth_instances": 93,
+          "unmatched_truth": 0,
+          "matched_mean_mask_iou": 0.9708396332749322,
+          "matched_mean_boundary_iou": 0.766529786883532,
+          "boundary_iou_with_unmatched_zero": 0.766529786883532,
+          "matched_mean_center_error_pixels": 0.5913734436003253,
+          "matched_p95_center_error_pixels": 0.9539267079112299,
+          "matched_mean_center_error_normalized": 0.0007392168045004068
+        },
+        "per_class": {
+          "cylinder": {
+            "instances": 8,
+            "clean_correct": 8,
+            "clean_instance_accuracy": 1.0,
+            "missed": 0
+          },
+          "cube": {
+            "instances": 17,
+            "clean_correct": 17,
+            "clean_instance_accuracy": 1.0,
+            "missed": 0
+          },
+          "cuboid": {
+            "instances": 7,
+            "clean_correct": 7,
+            "clean_instance_accuracy": 1.0,
+            "missed": 0
+          },
+          "tri_prism": {
+            "instances": 13,
+            "clean_correct": 13,
+            "clean_instance_accuracy": 1.0,
+            "missed": 0
+          },
+          "pent_prism": {
+            "instances": 9,
+            "clean_correct": 9,
+            "clean_instance_accuracy": 1.0,
+            "missed": 0
+          },
+          "hex_prism": {
+            "instances": 8,
+            "clean_correct": 8,
+            "clean_instance_accuracy": 1.0,
+            "missed": 0
+          },
+          "cone": {
+            "instances": 9,
+            "clean_correct": 8,
+            "clean_instance_accuracy": 0.8888888888888888,
+            "missed": 0
+          },
+          "tetrahedron": {
+            "instances": 15,
+            "clean_correct": 0,
+            "clean_instance_accuracy": 0.0,
+            "missed": 0
+          },
+          "sphere": {
+            "instances": 7,
+            "clean_correct": 7,
+            "clean_instance_accuracy": 1.0,
+            "missed": 0
+          }
+        },
+        "confusion_rows_true_cols_pred": [
+          [
+            8,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            17,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            7,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            13,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            9,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            8,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            9,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            15,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            7
+          ]
+        ],
+        "scores_by_threshold": {
+          "0.5": {
+            "strict_instance_score": 0.4935897435897436,
+            "missed_instances": 0,
+            "duplicate_detections": 2,
+            "spurious_detections": 63
+          },
+          "0.75": {
+            "strict_instance_score": 0.4935897435897436,
+            "missed_instances": 0,
+            "duplicate_detections": 2,
+            "spurious_detections": 63
+          }
+        },
+        "median_inference_seconds": 0.024478899998939596,
+        "groups": {
+          "session_group": {
+            "tray_v1": {
+              "images": 40,
+              "instances": 93,
+              "strict_instance_score": 0.4935897435897436,
+              "missed_instances": 0,
+              "spurious_detections": 63,
+              "empty_image_alarm_rate": 1.0
+            }
+          }
+        }
+      }
+    },
+    "joint_v5": {
+      "pilot_s01_v2": {
+        "images": 40,
+        "instances": 93,
+        "strict_instance_score": 0.16101694915254236,
+        "missed_instances": 14,
+        "duplicate_detections": 2,
+        "spurious_detections": 25,
+        "false_positives_per_image": 0.625,
+        "whole_scene_accuracy": 0.1,
+        "empty_images": 4,
+        "empty_images_with_detections": 2,
+        "empty_image_alarm_rate": 0.5,
+        "boundary_iou_with_unmatched_zero": 0.44296647145564577,
+        "geometry": {
+          "matched_instances": 79,
+          "truth_instances": 93,
+          "unmatched_truth": 14,
+          "matched_mean_mask_iou": 0.893964934985537,
+          "matched_mean_boundary_iou": 0.5214668588022158,
+          "boundary_iou_with_unmatched_zero": 0.44296647145564577,
+          "matched_mean_center_error_pixels": 2.4591083922866237,
+          "matched_p95_center_error_pixels": 7.355782414910815,
+          "matched_mean_center_error_normalized": 0.0030738854903582797
+        },
+        "per_class": {
+          "cylinder": {
+            "instances": 8,
+            "clean_correct": 8,
+            "clean_instance_accuracy": 1.0,
+            "missed": 0
+          },
+          "cube": {
+            "instances": 17,
+            "clean_correct": 0,
+            "clean_instance_accuracy": 0.0,
+            "missed": 8
+          },
+          "cuboid": {
+            "instances": 7,
+            "clean_correct": 1,
+            "clean_instance_accuracy": 0.14285714285714285,
+            "missed": 1
+          },
+          "tri_prism": {
+            "instances": 13,
+            "clean_correct": 0,
+            "clean_instance_accuracy": 0.0,
+            "missed": 0
+          },
+          "pent_prism": {
+            "instances": 9,
+            "clean_correct": 0,
+            "clean_instance_accuracy": 0.0,
+            "missed": 0
+          },
+          "hex_prism": {
+            "instances": 8,
+            "clean_correct": 0,
+            "clean_instance_accuracy": 0.0,
+            "missed": 0
+          },
+          "cone": {
+            "instances": 9,
+            "clean_correct": 6,
+            "clean_instance_accuracy": 0.6666666666666666,
+            "missed": 1
+          },
+          "tetrahedron": {
+            "instances": 15,
+            "clean_correct": 1,
+            "clean_instance_accuracy": 0.06666666666666667,
+            "missed": 0
+          },
+          "sphere": {
+            "instances": 7,
+            "clean_correct": 3,
+            "clean_instance_accuracy": 0.42857142857142855,
+            "missed": 4
+          }
+        },
+        "confusion_rows_true_cols_pred": [
+          [
+            8,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            7,
+            0,
+            0,
+            0,
+            2,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            4,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          [
+            6,
+            0,
+            0,
+            0,
+            0,
+            0,
+            5,
+            2,
+            0
+          ],
+          [
+            3,
+            0,
+            1,
+            0,
+            0,
+            5,
+            0,
+            0,
+            0
+          ],
+          [
+            6,
+            0,
+            0,
+            0,
+            2,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            6,
+            1,
+            1
+          ],
+          [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            12,
+            2,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            3
+          ]
+        ],
+        "scores_by_threshold": {
+          "0.5": {
+            "strict_instance_score": 0.16101694915254236,
+            "missed_instances": 14,
+            "duplicate_detections": 2,
+            "spurious_detections": 25
+          },
+          "0.75": {
+            "strict_instance_score": 0.15079365079365079,
+            "missed_instances": 20,
+            "duplicate_detections": 0,
+            "spurious_detections": 33
+          }
+        },
+        "median_inference_seconds": 0.40201840000008815,
+        "groups": {
+          "session_group": {
+            "tray_v1": {
+              "images": 40,
+              "instances": 93,
+              "strict_instance_score": 0.16101694915254236,
+              "missed_instances": 14,
+              "spurious_detections": 25,
+              "empty_image_alarm_rate": 0.5
+            }
+          }
+        }
+      }
+    },
+    "first_version": {
+      "pilot_s01_v2": {
+        "images": 40,
+        "instances": 93,
+        "strict_instance_score": 0.09523809523809523,
+        "missed_instances": 30,
+        "duplicate_detections": 14,
+        "spurious_detections": 75,
+        "false_positives_per_image": 1.875,
+        "whole_scene_accuracy": 0.05,
+        "empty_images": 4,
+        "empty_images_with_detections": 4,
+        "empty_image_alarm_rate": 1.0,
+        "boundary_iou_with_unmatched_zero": 0.2553404619197228,
+        "geometry": {
+          "matched_instances": 63,
+          "truth_instances": 93,
+          "unmatched_truth": 30,
+          "matched_mean_mask_iou": 0.8734273205141638,
+          "matched_mean_boundary_iou": 0.3769311580719718,
+          "boundary_iou_with_unmatched_zero": 0.2553404619197228,
+          "matched_mean_center_error_pixels": 4.221956890253648,
+          "matched_p95_center_error_pixels": 23.584964342460683,
+          "matched_mean_center_error_normalized": 0.005277446112817062
+        },
+        "per_class": {
+          "cylinder": {
+            "instances": 8,
+            "clean_correct": 8,
+            "clean_instance_accuracy": 1.0,
+            "missed": 0
+          },
+          "cube": {
+            "instances": 17,
+            "clean_correct": 0,
+            "clean_instance_accuracy": 0.0,
+            "missed": 12
+          },
+          "cuboid": {
+            "instances": 7,
+            "clean_correct": 0,
+            "clean_instance_accuracy": 0.0,
+            "missed": 3
+          },
+          "tri_prism": {
+            "instances": 13,
+            "clean_correct": 0,
+            "clean_instance_accuracy": 0.0,
+            "missed": 1
+          },
+          "pent_prism": {
+            "instances": 9,
+            "clean_correct": 0,
+            "clean_instance_accuracy": 0.0,
+            "missed": 1
+          },
+          "hex_prism": {
+            "instances": 8,
+            "clean_correct": 0,
+            "clean_instance_accuracy": 0.0,
+            "missed": 2
+          },
+          "cone": {
+            "instances": 9,
+            "clean_correct": 6,
+            "clean_instance_accuracy": 0.6666666666666666,
+            "missed": 2
+          },
+          "tetrahedron": {
+            "instances": 15,
+            "clean_correct": 0,
+            "clean_instance_accuracy": 0.0,
+            "missed": 4
+          },
+          "sphere": {
+            "instances": 7,
+            "clean_correct": 2,
+            "clean_instance_accuracy": 0.2857142857142857,
+            "missed": 5
+          }
+        },
+        "confusion_rows_true_cols_pred": [
+          [
+            8,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            4,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            2,
+            0,
+            0,
+            0,
+            1,
+            1,
+            0,
+            0,
+            0
+          ],
+          [
+            3,
+            0,
+            0,
+            0,
+            0,
+            0,
+            9,
+            0,
+            0
+          ],
+          [
+            2,
+            0,
+            0,
+            0,
+            0,
+            6,
+            0,
+            0,
+            0
+          ],
+          [
+            5,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            7,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            11,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            2
+          ]
+        ],
+        "scores_by_threshold": {
+          "0.5": {
+            "strict_instance_score": 0.09523809523809523,
+            "missed_instances": 30,
+            "duplicate_detections": 14,
+            "spurious_detections": 75
+          },
+          "0.75": {
+            "strict_instance_score": 0.0903954802259887,
+            "missed_instances": 35,
+            "duplicate_detections": 10,
+            "spurious_detections": 84
+          }
+        },
+        "median_inference_seconds": 0.03522104999865405,
+        "groups": {
+          "session_group": {
+            "tray_v1": {
+              "images": 40,
+              "instances": 93,
+              "strict_instance_score": 0.09523809523809523,
+              "missed_instances": 30,
+              "spurious_detections": 75,
+              "empty_image_alarm_rate": 1.0
+            }
+          }
+        }
+      }
+    }
+  },
+  "comparisons": [
+    {
+      "candidate": "sim_v1_best",
+      "baseline": "joint_v5",
+      "suite": "pilot_s01_v2",
+      "unit": "image",
+      "units": 40,
+      "resamples": 2000,
+      "alpha": 0.05,
+      "delta": 0.3325727944372012,
+      "ci_low": 0.26342069721291683,
+      "ci_high": 0.4002889616982894
+    },
+    {
+      "candidate": "sim_v1_best",
+      "baseline": "first_version",
+      "suite": "pilot_s01_v2",
+      "unit": "image",
+      "units": 40,
+      "resamples": 2000,
+      "alpha": 0.05,
+      "delta": 0.3983516483516484,
+      "ci_low": 0.33837824412967016,
+      "ci_high": 0.46162683440900054
+    }
+  ],
+  "selection": null,
+  "gates": [],
+  "gates_status": "none",
+  "all_gates_passed": null,
+  "sealed_suites": [],
+  "models_deployed": false
+}

@@ -1,0 +1,29 @@
+{
+  "name": "sim_render_v1_train",
+  "purpose": "仿真线 v1：只用渲染数据（dataset/sim_render_v1，Blender Cycles，透视相机按 pilot_s01 空盘边沿估计）训练单一 YOLO11n-seg，在真实照片 pilot_s01_v2（40 张、93 个物块，从未参与仿真线训练）上评估，并与 V5、首版在同一批图上配对比较。pilot_s01_v2 只作诊断：它的 4 张空盘照片被用来读取托盘边沿位置以估计相机，像素没有进入渲染或训练。",
+  "output": "runs/experiments/sim_render_v1_train",
+  "seed": 42,
+  "threads": 4,
+  "thresholds": [0.5, 0.75],
+  "suites": {
+    "pilot_s01_v2": {"dataset": "dataset/suites/pilot_s01_v2", "role": "diagnostic", "group_fields": ["session_group"], "independent": true}
+  },
+  "train": {
+    "data": "dataset/sim_render_v1/data.yaml",
+    "manifest": "dataset/sim_render_v1/manifest.jsonl",
+    "initial_model": "models/trained/stl_shape_v1/best.pt",
+    "epochs": 80, "patience": 25, "imgsz": 640, "batch": 8, "device": "0",
+    "threads": 4, "workers": 1, "cache": "none", "lr0": 0.001, "warmup_epochs": 2.0,
+    "focused": true, "no_amp": false
+  },
+  "candidates": {
+    "sim_v1_best": {"trained": "best", "settings": {"imgsz": 640, "conf": 0.25, "iou": 0.7, "device": 0, "retina_masks": true}},
+    "joint_v5": {"pipeline": "models/trained/stl_shape_joint_v4/pipeline.json"},
+    "first_version": {"model": "models/trained/stl_shape_v1/best.pt",
+                      "settings": {"imgsz": 320, "conf": 0.25, "iou": 0.7, "device": "cpu", "agnostic_nms": false, "retina_masks": true}}
+  },
+  "comparisons": [
+    {"candidate": "sim_v1_best", "baseline": "joint_v5", "suite": "pilot_s01_v2", "unit": "image", "resamples": 2000},
+    {"candidate": "sim_v1_best", "baseline": "first_version", "suite": "pilot_s01_v2", "unit": "image", "resamples": 2000}
+  ]
+}
