@@ -1,0 +1,85 @@
+{
+  "tasks": ["D-08"],
+  "date": "2026-11-14",
+  "user_request": "train with sim renders and reviewed real photos mixed, keep the pure-sim tri/pent prism skill while learning real tetrahedra and background; paired comparison against simreal_ft_final_v1 on s02_unseen30",
+  "status": "diagnostic experiment done; no default model change; not a hardware or final acceptance result",
+  "design": {
+    "mix_training_suite": {
+      "path": "dataset/suites/simreal_mix_v1 (manifest.jsonl, freeze.json, data.yaml copied to this PC; images only on yhj D:/sorting/smart-sorting/dataset/suites/simreal_mix_v1, not in Git)",
+      "manifest_sha256": "c35d3cd331a6c9d85678e51bb109cde340ea9c226830b1ea94fd16b45f874056",
+      "train": "1500 sim_render_v1 train scenes (random.Random(42).sample over the 5848 train rows sorted by key; key list sha256 3c519c3c9eb3d11c2c409f998b31172b321b507ddf9eac50818db0c6f4aee0a5) + draft_boot_v2 67 real photos repeated 5 times = 1835 images (real 18%), 7892 instances, 98 empty; class counts 833-910 per class",
+      "val": "the 67 draft_boot_v2 real images once (draft_boot_v2_train also validated on its own training photos)",
+      "sources": "sim_render_v1 manifest f76404c675dc14c578e30a375ccb1551458c3a4d722e28adeeeea5788102552e; draft_boot_v2 manifest bf4863cb5007fca6a8d8a8b641fa6312ab377258cc76ce4e22f15f5dd57e5069; every copied image and label hash-checked against its source manifest; files LF",
+      "built_by": "one-off script on yhj (read-only use of D:/sorting/sim-line/dataset/sim_render_v1); assembled on yhj so the 1500 sim images did not have to cross the slow link"
+    },
+    "leakage": "run_experiment leakage check passed on yhj and again on this PC: 0 shared images with s02_unseen30 (one shared group, train_s02, expected; suite not marked independent)",
+    "simreal_mix_v1": {
+      "config": "vision/configs/experiments/simreal_mix_v1.json",
+      "initial_model": "dataset/_peek/init/sim_v1_final.pt (sim 80-epoch best, sha256 735096f0e2a2e903f5049263fb7c43ca73d02355a37cfeb20a66f3dc681c3002)",
+      "why_sim_start": "last round the sim start beat the first-version start by about 10 points with identical real data; with renders kept in every batch the start is unlikely to be washed out",
+      "changes_vs_simreal_ft_final_v1": "epochs 120 -> 60 and patience 60 (each epoch has 1835 instead of 67 images; real photos are still seen about 2.5x as often as last round); workers 0 -> 1 (sim line found 1 worker avoids running out of RAM on yhj). imgsz 640, batch 8, lr0 0.001, warmup 3, seed 42 unchanged"
+    },
+    "simreal_ft_lowlr_v1": {
+      "config": "vision/configs/experiments/simreal_ft_lowlr_v1.json",
+      "design": "control: same as simreal_ft_final_v1 (sim 80-epoch start, draft_boot_v2 only) but lr0 0.0003 and 40 epochs (patience 40)"
+    },
+    "eval_suite": "dataset/_peek/s02_unseen30 (not in Git; 30 images, 313 blocks, manifest 5da7fdf34f34498c944e50706fe22539121c1ded9270ec0da07c1d134013da4f), role diagnostic"
+  },
+  "training": {
+    "machine": "yhj RTX 5060 Laptop, launched over SSH from this PC; GPU checked idle first and the sim-line session agreed to wait. The SSH link was reset by the peer mid-run but the remote processes kept running and finished",
+    "simreal_mix_v1": {"started": "2026-11-14T12:45:10Z", "finished": "2026-11-14T13:40:11Z", "epochs": 60, "best_sha256": "651de049b1d44d3358cb4ced87db43681a8a86b11f4468af544d58ef7cf96748", "last_sha256": "9b827badf3d8425d48c5e4296147139a2bcfb6b9cdb388e8d951e7a3ca841f28", "copy_back": "tar sha256 ceb9e0e6...901f identical on both sides; best/last hashes identical after extraction"},
+    "simreal_ft_lowlr_v1": {"finished": "2026-11-14 about 13:45Z", "best_sha256": "4e5feef1fab6d1e9e8829dfb1ced1d9480ade4a7fecdf473f9dc1491afb21d8d", "last_sha256": "5e7201550ff41217f5ce97f939ef1fa18f2c5be6f32a16e3d82da619f69a3091", "copy_back": "tar sha256 3bac65d0...1f35 identical; best/last hashes identical after extraction"},
+    "local_copies": "runs/experiments/simreal_mix_v1 and runs/experiments/simreal_ft_lowlr_v1 (without cache); their GPU reports on yhj: mix 87.03%, lowlr 88.22%"
+  },
+  "evaluation": {
+    "where": "this PC, CPU, one run_experiment run with all candidates (config dataset/_peek/simreal_mix_compare.json, report dataset/_peek/simreal_mix_compare_out/report.md; not in Git)",
+    "strict_instance_score_s02_unseen30": {
+      "ft_lowlr (sim start, real only, lr0 0.0003, 40 ep)": 0.8822,
+      "mix (sim start, 1500 sim + 67x5 real, 60 ep)": 0.8671,
+      "sim_final (render only)": 0.8540,
+      "ft_from_sim_final (last round best)": 0.8408,
+      "real_v2 (first-version start)": 0.7429,
+      "joint_v5 (default)": 0.1955
+    },
+    "other_metrics": {
+      "mix": "missed 6, duplicates 14, extra detections 3, boundary IoU 0.742, strict at IoU 0.75 85.6%",
+      "ft_lowlr": "missed 2, duplicates 20, extra 1, boundary IoU 0.744, strict at IoU 0.75 88.2%",
+      "ft_from_sim_final": "missed 4, duplicates 19, extra 1, boundary IoU 0.744",
+      "sim_final": "missed 0, duplicates 6, extra 2, boundary IoU 0.710",
+      "real_v2": "missed 10, duplicates 39, extra 2, boundary IoU 0.715"
+    },
+    "paired_bootstrap_image_2000": {
+      "mix - ft_from_sim_final": "+2.63 [-0.07, +5.18]",
+      "mix - real_v2": "+12.42 [+8.41, +16.14]",
+      "mix - sim_final": "+1.31 [-1.87, +4.50]",
+      "ft_lowlr - ft_from_sim_final": "+4.14 [+0.34, +7.96]",
+      "mix - ft_lowlr": "-1.51 [-4.52, +1.43]"
+    },
+    "per_class_clean_correct": {
+      "mix": "cylinder 58/59, cube 51/53, cuboid 28/32, tri_prism 21/30, pent_prism 17/29, hex_prism 25/27, cone 25/29, tetrahedron 28/30, sphere 21/24",
+      "ft_lowlr": "cylinder 57/59, cube 51/53, cuboid 28/32, tri_prism 21/30, pent_prism 17/29, hex_prism 25/27, cone 26/29, tetrahedron 29/30, sphere 23/24",
+      "ft_from_sim_final": "cylinder 55/59, cube 51/53, cuboid 28/32, tri_prism 17/30, pent_prism 14/29, hex_prism 25/27, cone 25/29, tetrahedron 28/30, sphere 21/24",
+      "sim_final": "cylinder 58/59, cube 52/53, cuboid 28/32, tri_prism 26/30, pent_prism 28/29, hex_prism 25/27, cone 25/29, tetrahedron 3/30, sphere 24/24",
+      "real_v2": "cylinder 53/59, cube 50/53, cuboid 9/32, tri_prism 18/30, pent_prism 12/29, hex_prism 24/27, cone 22/29, tetrahedron 27/30, sphere 19/24"
+    },
+    "main_errors": {
+      "mix": "pent_prism->cuboid 8, tri_prism->cuboid 7, hex_prism->cuboid 2, cuboid->tri_prism 2, cuboid->hex_prism 2",
+      "ft_lowlr": "pent_prism->tri_prism 6, pent_prism->cuboid 5, tri_prism->tetrahedron 4, tri_prism->cuboid 3, hex_prism->cuboid 2",
+      "ft_from_sim_final": "tri_prism->cuboid 8, pent_prism->tetrahedron 4, pent_prism->tri_prism 3, pent_prism->cuboid 3",
+      "sim_final": "tetrahedron->tri_prism 27"
+    }
+  },
+  "findings": [
+    "Mixing sim and real kept the real-learned skills (tetrahedron 28/30, cuboid 28/32, few extra detections) and recovered part of the prisms (tri 17->21, pent 14->17 vs last round), but stayed far below pure sim on prisms (26/30, 28/29); mix minus last-round best is +2.6 points with an interval that just touches zero.",
+    "The gentler fine-tune control (lr0 0.0003, 40 epochs, real only) scored highest (88.2%) and is the only variant clearly above last round (+4.1 [+0.3, +8.0]); it has the same prism counts as the mix and fewer misses; mix and gentle fine-tune are not distinguishable (-1.5 [-4.5, +1.4]).",
+    "Neither variant keeps the pure-sim prism skill: both still lose about 5 tri_prism and 11 pent_prism against pure sim, mostly to cuboid (mix) or tri_prism (lowlr). This suggests the real reviewed photos themselves pull pent/tri prisms towards other classes, not only forgetting; the real training labels for these classes or their real appearance (side views, colour) are worth checking before more training."
+  ],
+  "limits": [
+    "30 photos from one session and one tray (tray_v1); diagnostic only, not selection or sealed test; differences of 2-4 points are within about one or two images' worth of blocks.",
+    "Most of these labels were reviewed on draft_boot_v2 drafts (0028-0052) or v3 drafts (0053-0058), so outlines and borderline calls lean towards real_v2-like output.",
+    "No empty trays and no clutter in the eval set; clutter robustness (pilot_s01-style remote control, defocused corners) of the mix and lowlr models is not measured here (both trained on pilot_s01_v2).",
+    "One seed per variant; the 1500-image sim sample and the 5x real repeat were not tuned.",
+    "CPU and GPU scores differ slightly for the mix model (86.71% vs 87.03%); this report uses the CPU same-run numbers."
+  ],
+  "suggested_next": "check the real pent/tri prism training labels and failure photos; then, with user go-ahead, combine both ideas (mix data with lower lr / fewer epochs) and evaluate on a new session with clutter and empty trays plus the four-size blocks; not started"
+}

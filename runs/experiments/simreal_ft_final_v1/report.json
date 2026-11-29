@@ -1,0 +1,272 @@
+{
+  "name": "simreal_ft_final_v1",
+  "purpose": "仿真起点 + 实拍微调对照实验：起点为仿真线 sim_render_v1 训练 80 轮后的 best.pt（SHA256 735096f0…3002；在 pilot_s01_v2 上 49.4%），实拍数据与设置与 draft_boot_v2_train 完全相同（draft_boot_v2：pilot_s01_v2 40 张 + train_s02 前 27 张已审，120 轮），只有起点权重不同。评估集为 train_s02 中 draft_boot_v1/v2 都没训练过的 30 张已审照片（dataset/_peek/s02_unseen30，313 个物块），只作诊断：标签多在 v2 草稿上审出，略偏向 v2；同一托盘 tray_v1。",
+  "generated_at": "2026-11-14T11:21:26.294945+00:00",
+  "experiment_sha256": "9332f4d37313a2033609678ded889fdfa777d5d64dd389bbfd51b94ec23c94e8",
+  "training": {
+    "command": [
+      "D:\\sorting\\smart-sorting\\vision\\scripts\\train_seg.py",
+      "--data",
+      "D:\\sorting\\smart-sorting\\dataset\\suites\\draft_boot_v2\\data.yaml",
+      "--model",
+      "D:\\sorting\\smart-sorting\\dataset\\_peek\\init\\sim_v1_final.pt",
+      "--project",
+      "D:\\sorting\\smart-sorting\\runs\\experiments\\simreal_ft_final_v1",
+      "--name",
+      "train",
+      "--epochs",
+      "120",
+      "--imgsz",
+      "640",
+      "--batch",
+      "8",
+      "--device",
+      "0",
+      "--threads",
+      "4",
+      "--workers",
+      "0",
+      "--cache",
+      "none",
+      "--seed",
+      "42",
+      "--lr0",
+      "0.001",
+      "--patience",
+      "120",
+      "--warmup-epochs",
+      "3.0",
+      "--focused",
+      "--no-amp"
+    ],
+    "started_at": "2026-11-14T11:11:22.013910+00:00",
+    "finished_at": "2026-11-14T11:21:14.517899+00:00",
+    "best_sha256": "bc65d34c5b89fc036aa664f89c19f8c5f79522af686f0ab651443d686aeced77",
+    "last_sha256": "31de923ed2efa058bc671062687664e0dee56ac8c9743a2bd8527f04ba59b840"
+  },
+  "candidates": {
+    "ft_best": {
+      "kind": "trained",
+      "path": "train/weights/best.pt",
+      "model_sha256": "bc65d34c5b89fc036aa664f89c19f8c5f79522af686f0ab651443d686aeced77",
+      "settings": {
+        "imgsz": 640,
+        "conf": 0.25,
+        "iou": 0.7,
+        "device": 0,
+        "retina_masks": true
+      }
+    }
+  },
+  "suites": {
+    "s02_unseen30": {
+      "dataset": "dataset/_peek/s02_unseen30",
+      "manifest_sha256": "5da7fdf34f34498c944e50706fe22539121c1ded9270ec0da07c1d134013da4f",
+      "rows": 30,
+      "role": "diagnostic"
+    }
+  },
+  "summaries": {
+    "ft_best": {
+      "s02_unseen30": {
+        "images": 30,
+        "instances": 313,
+        "strict_instance_score": 0.8407643312101911,
+        "missed_instances": 4,
+        "duplicate_detections": 19,
+        "spurious_detections": 1,
+        "false_positives_per_image": 0.03333333333333333,
+        "whole_scene_accuracy": 0.23333333333333334,
+        "empty_images": 0,
+        "empty_images_with_detections": 0,
+        "empty_image_alarm_rate": null,
+        "boundary_iou_with_unmatched_zero": 0.7436148321402896,
+        "geometry": {
+          "matched_instances": 309,
+          "truth_instances": 313,
+          "unmatched_truth": 4,
+          "matched_mean_mask_iou": 0.9647929691979436,
+          "matched_mean_boundary_iou": 0.7532409141097433,
+          "boundary_iou_with_unmatched_zero": 0.7436148321402896,
+          "matched_mean_center_error_pixels": 1.0522440424138613,
+          "matched_p95_center_error_pixels": 2.7944082350461668,
+          "matched_mean_center_error_normalized": 0.0013153050530173265
+        },
+        "per_class": {
+          "cylinder": {
+            "instances": 59,
+            "clean_correct": 55,
+            "clean_instance_accuracy": 0.9322033898305084,
+            "missed": 0
+          },
+          "cube": {
+            "instances": 53,
+            "clean_correct": 51,
+            "clean_instance_accuracy": 0.9622641509433962,
+            "missed": 0
+          },
+          "cuboid": {
+            "instances": 32,
+            "clean_correct": 28,
+            "clean_instance_accuracy": 0.875,
+            "missed": 0
+          },
+          "tri_prism": {
+            "instances": 30,
+            "clean_correct": 17,
+            "clean_instance_accuracy": 0.5666666666666667,
+            "missed": 1
+          },
+          "pent_prism": {
+            "instances": 29,
+            "clean_correct": 14,
+            "clean_instance_accuracy": 0.4827586206896552,
+            "missed": 0
+          },
+          "hex_prism": {
+            "instances": 27,
+            "clean_correct": 25,
+            "clean_instance_accuracy": 0.9259259259259259,
+            "missed": 0
+          },
+          "cone": {
+            "instances": 29,
+            "clean_correct": 25,
+            "clean_instance_accuracy": 0.8620689655172413,
+            "missed": 2
+          },
+          "tetrahedron": {
+            "instances": 30,
+            "clean_correct": 28,
+            "clean_instance_accuracy": 0.9333333333333333,
+            "missed": 1
+          },
+          "sphere": {
+            "instances": 24,
+            "clean_correct": 21,
+            "clean_instance_accuracy": 0.875,
+            "missed": 0
+          }
+        },
+        "confusion_rows_true_cols_pred": [
+          [
+            55,
+            0,
+            0,
+            2,
+            0,
+            1,
+            0,
+            0,
+            1
+          ],
+          [
+            0,
+            51,
+            0,
+            1,
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            29,
+            1,
+            0,
+            1,
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            8,
+            18,
+            0,
+            0,
+            2,
+            1,
+            0
+          ],
+          [
+            1,
+            0,
+            3,
+            3,
+            15,
+            1,
+            0,
+            4,
+            2
+          ],
+          [
+            0,
+            0,
+            2,
+            0,
+            0,
+            25,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            26,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            29,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            23
+          ]
+        ],
+        "scores_by_threshold": {
+          "0.5": {
+            "strict_instance_score": 0.8407643312101911,
+            "missed_instances": 4,
+            "duplicate_detections": 19,
+            "spurious_detections": 1
+          }
+        },
+        "median_inference_seconds": 0.025549900004989468,
+        "groups": {}
+      }
+    }
+  },
+  "comparisons": [],
+  "selection": null,
+  "gates": [],
+  "gates_status": "none",
+  "all_gates_passed": null,
+  "sealed_suites": [],
+  "models_deployed": false
+}

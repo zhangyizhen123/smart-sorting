@@ -1,0 +1,60 @@
+{
+  "tasks": ["D-08", "D-35"],
+  "date": "2026-11-14",
+  "user_request": "Start your ambitious plan (sim-rendered start weights, then continue training on real photos)",
+  "status": "diagnostic experiment done; no default model change; not a hardware or final acceptance result",
+  "design": {
+    "only_difference": "initial weights; real data, epochs (120), imgsz 640, batch 8, lr0 0.001, seed 42 identical to draft_boot_v2_train",
+    "real_training_suite": "dataset/suites/draft_boot_v2 (pilot_s01_v2 40 + train_s02 reviewed 0001-0027 = 67 images, 308 blocks, manifest sha256 bf4863cb...5069)",
+    "initial_weights": {
+      "sim_ep5": "sim_render_v1 training epoch-5 best.pt snapshot, sha256 9f6f6ce103686a013e1109bef47376729f30fe83222859c00995ee71433431a9 (dataset/_peek/init/sim_v1_ep5.pt, not in Git)",
+      "sim_final": "sim_render_v1 80-epoch best.pt, sha256 735096f0e2a2e903f5049263fb7c43ca73d02355a37cfeb20a66f3dc681c3002 (sim line run D:/sorting/sim-line/runs/experiments/sim_render_v1_train; copy at dataset/_peek/init/sim_v1_final.pt, not in Git)",
+      "real_v2_baseline": "models/trained/stl_shape_v1/best.pt (first version)"
+    },
+    "configs": ["vision/configs/experiments/simreal_ft_ep5_v1.json", "vision/configs/experiments/simreal_ft_final_v1.json"],
+    "eval_suite": "dataset/_peek/s02_unseen30 (not in Git): train_s02 approved photos 0028-0058 except unusable 0055, never used to train draft_boot_v1/v2, the sim model or these fine-tunes; 30 images, 313 blocks, no empty trays; manifest sha256 5da7fdf34f34498c944e50706fe22539121c1ded9270ec0da07c1d134013da4f; run_experiment leakage check passed on yhj"
+  },
+  "training": {
+    "machine": "yhj RTX 5060 Laptop, launched over SSH, one run at a time (sim line idle)",
+    "simreal_ft_ep5_v1": {"started": "2026-11-14T11:00:41Z", "finished": "2026-11-14T11:11:06Z", "best_sha256": "32ffe2d494a34103ec30489edc7af1f1415cb79db19ce4390425fb241583a545 (identical after copy back)"},
+    "simreal_ft_final_v1": {"started": "2026-11-14T11:11:22Z", "finished": "2026-11-14T11:21:14Z", "best_sha256": "bc65d34c5b89fc036aa664f89c19f8c5f79522af686f0ab651443d686aeced77 (identical after copy back)"}
+  },
+  "evaluation": {
+    "where": "this PC, CPU, one run_experiment run with all candidates (report dataset/_peek/simreal_compare_out/report.md, not in Git); GPU evaluation on yhj gave the same strict scores for both fine-tunes",
+    "strict_instance_score_s02_unseen30": {
+      "ft_from_sim_final": 0.8408,
+      "ft_from_sim_ep5": 0.8386,
+      "real_v2 (first-version start, same real data)": 0.7429,
+      "sim_final (render only)": 0.8540,
+      "sim_ep5 (render only)": 0.7015,
+      "joint_v5 (default)": 0.1955
+    },
+    "paired_bootstrap_image_2000": {
+      "ft_from_sim_ep5 - real_v2": "+9.58 [+6.51, +12.75]",
+      "ft_from_sim_final - real_v2": "+9.79 [+5.77, +13.86]",
+      "ft_from_sim_final - ft_from_sim_ep5": "+0.22 [-2.59, +3.22]"
+    },
+    "per_class_clean_correct": {
+      "ft_from_sim_final": "cylinder 55/59, cube 51/53, cuboid 28/32, tri_prism 17/30, pent_prism 14/29, hex_prism 25/27, cone 25/29, tetrahedron 28/30, sphere 21/24",
+      "real_v2": "cylinder 53/59, cube 50/53, cuboid 9/32, tri_prism 18/30, pent_prism 12/29, hex_prism 24/27, cone 22/29, tetrahedron 27/30, sphere 19/24",
+      "sim_final": "cylinder 58/59, cube 52/53, cuboid 28/32, tri_prism 26/30, pent_prism 28/29, hex_prism 25/27, cone 25/29, tetrahedron 3/30, sphere 24/24"
+    },
+    "main_errors": {
+      "ft_from_sim_final": "tri_prism->cuboid 8, pent_prism->tetrahedron 4, pent_prism->cuboid 3, pent_prism->tri_prism 3",
+      "sim_final": "tetrahedron->tri_prism 27"
+    },
+    "pure_sim_on_pilot_s01_v2": "sim line report: sim_final 49.4% with 63 extra detections and 100% empty-tray alarms (pilot_s01 has a remote control and clutter; train_s02 does not), so pure sim is fragile to clutter even though it scores highest on the clean 30 photos"
+  },
+  "findings": [
+    "Sim start weights beat the first-version start by about 10 points with identical real data; clearest gain on cuboid (9/32 -> 28/32).",
+    "Which sim checkpoint is used as the start makes no measurable difference.",
+    "Fine-tuning fixed the pure-sim tetrahedron failure (3/30 -> 28/30) and kept false detections low, but lost much of the pure-sim skill on tri_prism (26 -> 17 of 30) and pent_prism (28 -> 14 of 29): the 67 real photos pull those classes back.",
+    "Pure sim (80 epochs) has the best score on these 30 clean photos but fails on cluttered pilot_s01; the fine-tuned models trained on pilot_s01, so their clutter robustness is not measured here."
+  ],
+  "limits": [
+    "30 photos from one session and one tray (tray_v1); diagnostic only, not selection or sealed test.",
+    "Most of these labels were reviewed on draft_boot_v2 drafts (0028-0052) or v3 drafts (0053-0058), so outlines and borderline calls lean towards real_v2-like output.",
+    "No empty trays in the eval set."
+  ],
+  "suggested_next": "train with sim and real images mixed (or fewer fine-tune epochs / lower lr) so the prism skill from rendering is kept; evaluate on s02_unseen30 plus a clutter check; not started (needs user go-ahead)"
+}

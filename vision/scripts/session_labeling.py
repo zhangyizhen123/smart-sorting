@@ -272,17 +272,96 @@ def describe_instance(session: Session, file: str, instance_id: str, origin: str
     return record
 
 
-def draft_session(session: Session, predictor, segmenter, *, min_inside: float = 0.9, min_fill: float = 0.15) -> dict:
-    if session.drafts.exists() and any(session.drafts.iterdir()):
-        raise FileExistsError(f"Drafts already exist for {session.name}; they are kept so reviews stay valid")
-    summary = {"images": 0, "instances": 0, "sam_default": 0, "model_default": 0, "sam_failed": 0}
-    for file in session.images:
+def yolo_predictor(weights: Path, confidence: float, imgsz: int = 640):
+    """A trained segmentation checkpoint (e.g. a draft model trained on already reviewed photos) as a draft
+    source, with the same output as v5_predictor."""
+    import torch
+    from ultralytics import YOLO
+    torch.set_num_threads(7)
+    weights = Path(weights)
+    digest = sha256_file(weights)
+    model = YOLO(str(weights))
+    if list(model.names.values()) != NAMES:
+        raise ValueError(f"Checkpoint classes {list(model.names.values())} do not match {NAMES}")
+
+    def predict(image: Image.Image):
+        result = model.predict(source=np.asarray(image)[..., ::-1].copy(), conf=confidence, imgsz=imgsz,
+                               retina_masks=True, device="cpu", verbose=False)[0]
+        if result.masks is None:
+            return []
+        masks = result.masks.data.cpu().numpy() > 0.5
+        return [(int(c), float(p), [float(v) for v in box], m.astype(np.uint8))
+                for c, p, box, m in zip(result.boxes.cls.tolist(), result.boxes.conf.tolist(),
+                                        result.boxes.xyxy.tolist(), masks, strict=True)]
+
+    try:
+        shown = weights.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        shown = weights.name
+    predict.identity = {"checkpoint": shown, "checkpoint_sha256": digest, "confidence": confidence, "imgsz": imgsz}
+    return predict
+
+
+def supersede_drafts(session: Session, files: list[str]) -> Path | None:
+    """Move the drafts of unreviewed images, with their outline files and outline edits, to a dated folder so
+    they can be drafted again. Reviewed images are never touched; manual instances stay (their ids differ)."""
+    moving = [f for f in files if (session.drafts / f"{session.stem(f)}.json").exists()]
+    if not moving:
+        return None
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    dest = session.work.parent / "_superseded" / f"{session.name}_drafts_{stamp}"
+    for sub in ("drafts", "edits", "masks"):
+        (dest / sub).mkdir(parents=True, exist_ok=True)
+    for file in moving:
+        stem = session.stem(file)
+        if session.review(file) is not None:
+            raise ValueError(f"Refusing to redraft a reviewed image: {file}")
+        for instance in session.draft(file)["instances"]:
+            for path in session.masks.glob(f"{instance['id']}_*.png"):
+                path.replace(dest / "masks" / path.name)
+        for sub in ("drafts", "edits"):
+            path = session.work / sub / f"{stem}.json"
+            if path.exists():
+                path.replace(dest / sub / path.name)
+    if (session.work / "draft_run.json").exists():
+        (session.work / "draft_run.json").replace(dest / "draft_run.json")
+    return dest
+
+
+def merge_duplicates(candidates: list[dict], min_iou: float) -> tuple[list[dict], int]:
+    """One block found twice under two classes (class-wise NMS keeps both) costs the reviewer a "not block"
+    click each time. Keep the most confident outline per block and note the runner-up class on it."""
+    kept = []
+    for cand in sorted(candidates, key=lambda c: -c["conf"]):
+        twin = next((k for k in kept if mask_iou(k["outline"], cand["outline"]) >= min_iou), None)
+        if twin is None:
+            kept.append(cand)
+        elif cand["cls"] != twin["cls"] and "alternative" not in twin:
+            twin["alternative"] = (cand["cls"], cand["conf"])
+    kept.sort(key=lambda c: c["order"])
+    return kept, len(candidates) - len(kept)
+
+
+def draft_session(session: Session, predictor, segmenter, *, min_inside: float = 0.9, min_fill: float = 0.15,
+                  pending_only: bool = False, duplicate_iou: float = 0.6) -> dict:
+    """Draft every image of a new session, or with pending_only draft again only the images nobody has
+    reviewed yet (typically with a better draft model), keeping every reviewed image as it is."""
+    if pending_only:
+        files = [f for f in session.images if session.review(f) is None]
+        superseded = supersede_drafts(session, files)
+    else:
+        if session.drafts.exists() and any(session.drafts.iterdir()):
+            raise FileExistsError(f"Drafts already exist for {session.name}; they are kept so reviews stay valid")
+        files, superseded = list(session.images), None
+    summary = {"images": 0, "instances": 0, "sam_default": 0, "model_default": 0, "sam_failed": 0,
+               "merged_duplicates": 0}
+    for file in files:
         image = session.verified_image(file)
         rgb = np.asarray(image)
         predictions = predictor(image)
         boxes = [p[2] for p in predictions]
         sam_masks = segmenter(rgb, boxes) if boxes else []
-        instances = []
+        candidates = []
         for k, ((cls, conf, box, model_mask), sam_mask) in enumerate(zip(predictions, sam_masks, strict=True)):
             model_clean = clean_mask(model_mask)
             sam_clean = clean_mask(sam_mask)
@@ -297,23 +376,40 @@ def draft_session(session: Session, predictor, segmenter, *, min_inside: float =
             inside, fill = sam_box_fit(sam_clean, box) if sam_clean is not None else (0.0, 0.0)
             sam_ok = sam_clean is not None and inside >= min_inside and fill >= min_fill
             default = "sam" if sam_ok or model_clean is None else "model"
-            summary["sam_default" if default == "sam" else "model_default"] += 1
-            summary["sam_failed"] += sam_clean is None
+            candidates.append({"order": k, "cls": cls, "conf": conf, "box": box, "masks": masks, "default": default,
+                               "outline": masks[default], "agreement": agreement, "inside": inside, "fill": fill,
+                               "sam_failed": sam_clean is None})
+        kept, merged = merge_duplicates(candidates, duplicate_iou)
+        summary["merged_duplicates"] += merged
+        instances = []
+        for n, cand in enumerate(kept):
+            summary["sam_default" if cand["default"] == "sam" else "model_default"] += 1
+            summary["sam_failed"] += cand["sam_failed"]
+            extra = {}
+            if "alternative" in cand:
+                extra["draft_alternative"] = {"class": NAMES[cand["alternative"][0]],
+                                              "confidence": round(cand["alternative"][1], 4)}
             instances.append(describe_instance(
-                session, file, f"{session.stem(file)}_{k + 1:02d}", "draft", masks,
-                draft_class=NAMES[cls], draft_confidence=round(conf, 4), draft_box=[round(v, 1) for v in box],
-                sam_model_iou=round(agreement, 4), sam_inside_box=round(inside, 4), sam_box_fill=round(fill, 4),
-                default_mask=default))
+                session, file, f"{session.stem(file)}_{n + 1:02d}", "draft", cand["masks"],
+                draft_class=NAMES[cand["cls"]], draft_confidence=round(cand["conf"], 4),
+                draft_box=[round(v, 1) for v in cand["box"]], sam_model_iou=round(cand["agreement"], 4),
+                sam_inside_box=round(cand["inside"], 4), sam_box_fill=round(cand["fill"], 4),
+                default_mask=cand["default"], **extra))
         write_json(session.drafts / f"{session.stem(file)}.json",
-                   {"image": file, "image_sha256": session.images[file]["sha256"], "instances": instances})
+                   {"image": file, "image_sha256": session.images[file]["sha256"], "instances": instances,
+                    "predictor": getattr(predictor, "identity", "custom")})
         summary["images"] += 1
         summary["instances"] += len(instances)
     write_json(session.work / "draft_run.json", {
         "session": session.name, "group": session.group, "created_at": now(),
+        "pending_only": pending_only, "drafted_images": files,
+        "superseded": superseded.relative_to(session.work.parent).as_posix() if superseded else None,
         "raw_manifest_sha256": sha256_file(session.manifest_path),
         "predictor": getattr(predictor, "identity", "custom"), "segmenter": getattr(segmenter, "identity", "custom"),
         "default_rule": {"sam_when_inside_box_at_least": min_inside, "and_box_fill_at_least": min_fill,
                          "otherwise": "model outline"},
+        "duplicate_rule": {"merge_when_default_outline_iou_at_least": duplicate_iou,
+                           "keep": "most confident; runner-up class noted as draft_alternative"},
         "summary": summary,
         "note": "Drafts only. Classes and outlines become labels only after human review."})
     return summary
@@ -652,6 +748,9 @@ def main() -> None:
     draft = commands.add_parser("draft")
     draft.add_argument("--session", required=True)
     draft.add_argument("--confidence", type=float, default=0.15, help="draft threshold; low on purpose, reviewers delete")
+    draft.add_argument("--model", type=Path, help="trained draft checkpoint instead of the default V5 pipeline")
+    draft.add_argument("--pending-only", action="store_true",
+                       help="draft again only the images not reviewed yet; their old drafts move to _superseded")
     review = commands.add_parser("review")
     review.add_argument("--session", required=True)
     review.add_argument("--port", type=int, default=8770)
@@ -668,7 +767,10 @@ def main() -> None:
                         help="largest share of the smaller outline two confirmed blocks may share (default 0.05)")
     args = parser.parse_args()
     if args.command == "draft":
-        print(json.dumps(draft_session(Session(args.session), v5_predictor(args.confidence), sam_segmenter()), ensure_ascii=False))
+        model = args.model if args.model is None or args.model.is_absolute() else ROOT / args.model
+        predictor = yolo_predictor(model, args.confidence) if model else v5_predictor(args.confidence)
+        print(json.dumps(draft_session(Session(args.session), predictor, sam_segmenter(),
+                                       pending_only=args.pending_only), ensure_ascii=False))
     elif args.command == "review":
         serve_review(Session(args.session), sam_segmenter, args.port, not args.no_open)
     elif args.command == "status":

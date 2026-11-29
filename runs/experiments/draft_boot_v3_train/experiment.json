@@ -1,0 +1,70 @@
+{
+  "name": "draft_boot_v3_train",
+  "config": {
+    "name": "draft_boot_v3_train",
+    "purpose": "草稿模型（标注辅助，不是候选默认模型）：用 pilot_s01_v2 全部 40 张与 train_s02 已人工审核的 52 张（共 92 张，均为 tray_v1；第三轮，草稿 v2 在新审 25 张上类别命中 211/260）在训练机上训练，用来给 train_s02 其余未审核照片重做草稿，减少人工改类别的工作量。效果以重做草稿后人工审核时的类别命中率衡量；评估集只放 12 张演示样例，确认评估环节能跑通，不代表效果。",
+    "output": "runs/experiments/draft_boot_v3_train",
+    "seed": 42,
+    "threads": 4,
+    "thresholds": [
+      0.5
+    ],
+    "suites": {
+      "demo_samples": {
+        "dataset": "dataset/stl_demo_samples_suite_v2",
+        "role": "diagnostic"
+      }
+    },
+    "train": {
+      "data": "dataset/suites/draft_boot_v3/data.yaml",
+      "manifest": "dataset/suites/draft_boot_v3/manifest.jsonl",
+      "initial_model": "models/trained/stl_shape_v1/best.pt",
+      "epochs": 120,
+      "patience": 120,
+      "imgsz": 640,
+      "batch": 8,
+      "device": "0",
+      "threads": 4,
+      "workers": 0,
+      "cache": "none",
+      "lr0": 0.001,
+      "warmup_epochs": 3.0
+    },
+    "candidates": {
+      "draft_best": {
+        "trained": "best",
+        "settings": {
+          "imgsz": 640,
+          "conf": 0.25,
+          "iou": 0.7,
+          "device": 0,
+          "retina_masks": true
+        }
+      }
+    }
+  },
+  "config_sha256": "40770d6d6afd662d17cb670045cee2570b582d40143fe4f2eaa91b871fad1995",
+  "code_sha256": {
+    "run_experiment.py": "291e1c85eb543e4ef2a7c1fa144ff7bded805173c1577b3519b03b904c525ccc",
+    "evaluate_focused.py": "37bbb88d09d1dcdaf89059427ca71a10e0f92476f9ad6eeb3d000e75278dc94b",
+    "contour_quality.py": "3fe6988deb0f9fcbe079b4e64846441941315d7afe909d6e233fa77de1789834",
+    "run_contour_audit.py": "d7aa94ee2fd4da6c914e617ba2b52ee735870f4a68de6fabc20c1ef90f213407",
+    "shape_refiner.py": "b5541a54c25e4da81183c97e7038db60f22efefef95c8fe1f3cb00bfea944f06"
+  },
+  "suites": {
+    "demo_samples": {
+      "dataset": "dataset/stl_demo_samples_suite_v2",
+      "manifest_sha256": "b042afa5ea2a4d708ffdb6a626aa8975edb5933ba0ec41ffa5bd647847b11c26",
+      "rows": 12,
+      "role": "diagnostic"
+    }
+  },
+  "train_manifest_sha256": "2430952b064605b62b9e6742549b4178b06d70663fe0144ebfb4678dcea75498",
+  "leakage_check": {
+    "demo_samples": {
+      "shared_images": 0,
+      "shared_groups": 0
+    }
+  },
+  "created_at": "2026-11-09T11:18:22.909354+00:00"
+}

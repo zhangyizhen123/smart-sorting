@@ -300,6 +300,61 @@ class SessionLabelingTests(unittest.TestCase):
         lock = sl.export_sessions([self.session], out, 'train')
         self.assertEqual((lock['instances'], lock['max_mask_overlap']), (2, 0.05))
 
+    def test_pending_only_redraft_keeps_reviewed_images(self):
+        sl.draft_session(self.session, fake_predictor, good_segmenter)
+        ids = [i['id'] for i in self.session.draft('cap_0001.jpg')['instances']]
+        sl.save_review(self.session, 'cap_0001.jpg', 'approved',
+                       [{'id': ids[0], 'class_name': 'cube'}, {'id': ids[1], 'class_name': 'sphere'}])
+        reviewed_draft = (self.session.drafts / 'cap_0001.json').read_bytes()
+        reviewed_mask = (self.session.masks / f'{ids[0]}_sam.png').read_bytes()
+        pending = self.session.draft('cap_0002.jpg')['instances'][0]['id']
+        sl.reoutline_instance(self.session, 'cap_0002.jpg', pending, [70, 50, 130, 110], good_segmenter)
+        manual = sl.add_manual_instance(self.session, 'cap_0003.jpg', [10, 10, 60, 60],
+                                        lambda rgb, boxes: [np.pad(np.ones((20, 20), bool), ((20, 120), (20, 160)))])
+
+        def relabel(image):                      # a "better" draft model: every block called a cone
+            return [(6, conf, box, mask) for _c, conf, box, mask in fake_predictor(image)]
+        relabel.identity = {'checkpoint': 'draft_boot.pt'}
+        summary = sl.draft_session(self.session, relabel, good_segmenter, pending_only=True)
+        self.assertEqual((summary['images'], summary['instances']), (2, 1))
+        self.assertEqual((self.session.drafts / 'cap_0001.json').read_bytes(), reviewed_draft)
+        self.assertEqual((self.session.masks / f'{ids[0]}_sam.png').read_bytes(), reviewed_mask)
+        redone = self.session.draft('cap_0002.jpg')
+        self.assertEqual(redone['predictor'], {'checkpoint': 'draft_boot.pt'})
+        self.assertEqual(redone['instances'][0]['draft_class'], 'cone')
+        self.assertEqual(set(self.session.instances('cap_0002.jpg')[pending]['masks']), {'sam', 'model'})
+        self.assertIn(manual['id'], self.session.instances('cap_0003.jpg'))
+        run = sl.read_json(self.session.work / 'draft_run.json')
+        self.assertEqual(run['drafted_images'], ['cap_0002.jpg', 'cap_0003.jpg'])
+        old = self.session.work.parent / run['superseded']
+        self.assertTrue((old / 'drafts/cap_0002.json').exists())
+        self.assertTrue((old / 'edits/cap_0002.json').exists())
+        self.assertTrue((old / 'masks' / f'{pending}_redo1.png').exists())
+        self.assertTrue((old / 'draft_run.json').exists())
+        self.assertFalse((old / 'drafts/cap_0001.json').exists())
+        with self.assertRaises(FileExistsError):
+            sl.draft_session(self.session, relabel, good_segmenter)
+        with self.assertRaisesRegex(ValueError, 'reviewed'):
+            sl.supersede_drafts(self.session, ['cap_0001.jpg'])
+
+    def test_same_block_found_twice_becomes_one_draft_with_alternative(self):
+        def doubled(image):                      # class-wise NMS: the cube also comes back as a weaker cuboid
+            out = fake_predictor(image)
+            return out + [(2, 0.3, box, mask) for cls, _conf, box, mask in out if cls == 1]
+        summary = sl.draft_session(self.session, doubled, good_segmenter)
+        self.assertEqual((summary['instances'], summary['merged_duplicates']), (3, 1))
+        cube, sphere = self.session.draft('cap_0001.jpg')['instances']
+        self.assertEqual((cube['id'], cube['draft_class']), ('cap_0001_01', 'cube'))
+        self.assertEqual(cube['draft_alternative'], {'class': 'cuboid', 'confidence': 0.3})
+        self.assertNotIn('draft_alternative', sphere)
+        self.assertEqual(sphere['id'], 'cap_0001_02')
+        kept, merged = sl.merge_duplicates(
+            [{'order': 0, 'cls': 1, 'conf': 0.5, 'outline': np.eye(4, dtype=bool)},
+             {'order': 1, 'cls': 1, 'conf': 0.9, 'outline': np.eye(4, dtype=bool)},
+             {'order': 2, 'cls': 3, 'conf': 0.2, 'outline': ~np.eye(4, dtype=bool)}], 0.6)
+        self.assertEqual(([c['order'] for c in kept], merged), ([1, 2], 1))
+        self.assertNotIn('alternative', kept[0])   # same class twice is not an alternative
+
     def test_review_server_saves_and_rejects_foreign_hosts(self):
         sl.draft_session(self.session, fake_predictor, good_segmenter)
         server = sl.make_review_server(self.session, lambda: good_segmenter, port=0)

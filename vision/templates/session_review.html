@@ -180,7 +180,9 @@ function renderInstances() {
     head.append(sw, document.createTextNode(`物块 ${k + 1}`));
     const meta = document.createElement("div"); meta.className = "meta";
     meta.textContent = inst.origin === "manual" ? "手动补标（MobileSAM 轮廓）"
-      : `模型初判：${label(inst.draft_class)}，置信度 ${inst.draft_confidence}，两种轮廓重合度 ${inst.sam_model_iou}`;
+      : `模型初判：${label(inst.draft_class)}，置信度 ${inst.draft_confidence}` +
+        (inst.draft_alternative ? `；次选：${label(inst.draft_alternative.class)} ${inst.draft_alternative.confidence}` : "") +
+        `，两种轮廓重合度 ${inst.sam_model_iou}`;
     const sel = document.createElement("select"); sel.setAttribute("aria-label", `物块 ${k + 1} 的形状`);
     const blank = new Option("请选择形状", ""); blank.disabled = true; sel.add(blank);
     DATA.names.forEach(n => sel.add(new Option(label(n), n)));

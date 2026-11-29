@@ -1,0 +1,8 @@
+id: servo_remote
+name: Servo Remote
+name[zh]: 舵机遥控器
+version: 2.4.0
+icon: icon.png
+author: user
+desc: Servo remote for 3 servos via STM32 (pure pulse bridge)
+desc[zh]: 三路舵机遥控（旋转/升降/夹爪），STM32 只做脉宽桥，参数全在相机端
