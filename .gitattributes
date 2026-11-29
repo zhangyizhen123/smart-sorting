@@ -15,3 +15,6 @@ vision/scripts/*.py text eol=lf
 
 # Preserve the accepted release bundle's exact bytes, including mixed line endings.
 models/trained/stl_shape_joint_v4/** -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+
+# Flashable firmware images: keep exact bytes (SHA256SUMS.txt).
+firmware/f103_remote/release/** -text
