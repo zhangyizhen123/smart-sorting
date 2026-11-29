@@ -49,11 +49,15 @@ POS_MS = 600
 DRAW_MS = 120
 TAP_RADIUS = 24             # 照片上点选后，在这个半径内找圆点中心
 
-# 按住移动（与 super_remote 一致: 按住超过 HOLD_MS 发 JGX+/JGY- 等连续点动，松手发 JGS 刹车）
+# 按住移动: 连发 JX/JY 相对步（不用 JGX 连续点动——固件按时间估算 JG 的位置，
+# 标定点坐标会偏几 mm，回停靠点后误差还会带进下一个点，2026-11-29 实测留一误差 9.4 mm）
 DIR_KEYS = ("X-", "X+", "Y-", "Y+")
 LIFT_KEYS = ("LIFT-", "LIFT+")
-CONT_CMD = {"X+": "JGX+", "X-": "JGX-", "Y+": "JGY+", "Y-": "JGY-"}
 HOLD_MS = 150               # 按住多久转为连续移动
+HOLD_CHUNKS_10 = (20, 20, 20, 50, 50)   # 按住时前几步 2 mm、再 5 mm，之后每步 HOLD_FAST_10
+HOLD_FAST_10 = 100
+JOG_SETTLE_MS = 120         # 每步 DONE 后再等一会儿: 固件等待时间没算加减速，防止下一步叠在没走完的上一步上
+CONFIRM_MS = 2000           # 记录类按键要在 2 s 内连按两下，防止误触覆盖
 LIFT_HOLD_MS = 350          # 升降按住多久开始连续调
 LIFT_REPEAT_MS = 100        # 连续调时每 100 ms 走一格（10 us）
 
@@ -234,6 +238,17 @@ def main():
                     return names[ri][ci]
         return None
 
+    confirm = {"name": None, "t": 0}
+
+    def confirmed(name, now):
+        """记录类按键: 第一下只提示，2 s 内再按一下才保存。"""
+        if confirm["name"] == name and now - confirm["t"] < CONFIRM_MS:
+            confirm["name"] = None
+            return True
+        confirm["name"], confirm["t"] = name, now
+        hint("tap %s again to save" % name)
+        return False
+
     def lift_step(name, wait):
         us = st["lift"] + (LIFT_STEP_US if name == "LIFT+" else -LIFT_STEP_US)
         us = max(LIFT_MIN_US, min(LIFT_MAX_US, us))
@@ -247,13 +262,13 @@ def main():
             st["lift"] = us
 
     def jog_brake():
-        """松手、换键、异常或退出时调用：连续点动中则刹车。"""
+        """松手、换键、异常或退出时调用。现在按住是逐步 JX/JY（每步等 DONE），不需要刹车指令。"""
         if hold["state"] == 2:
             hold["state"] = 0
-            try:
-                link.write("JGS")
-            except Exception as e:
-                log("JGS fail", e)
+
+    def jog_step(name, d10):
+        link.jog(name[0], d10 if name[1] == "+" else -d10)
+        time.sleep_ms(JOG_SETTLE_MS)
 
     def update_hold(cur, now):
         prev, prev_state = hold["name"], hold["state"]
@@ -262,38 +277,29 @@ def main():
             hold.update({"name": cur, "t0": now, "state": 1 if cur in LIFT_KEYS else 0, "rep": now})
             if prev in DIR_KEYS:
                 if prev_state == 2:
-                    try:
-                        link.write("JGS")
-                    except Exception as e:
-                        log("JGS fail", e)
-                    time.sleep_ms(80)
                     link.query_pos()
                 elif prev_state == 0:             # 短按松手 -> 走一步
-                    step10 = STEPS_10[st["step"]]
-                    link.jog(prev[0], step10 if prev[1] == "+" else -step10)
+                    jog_step(prev, STEPS_10[st["step"]])
                     link.query_pos()
             if cur in LIFT_KEYS:
                 lift_step(cur, wait=False)        # 按下立即走一格
             return
-        if cur in DIR_KEYS and hold["state"] == 0 and now - hold["t0"] >= HOLD_MS:
-            if not link.alive():
-                hint("LINK lost - not jogging")
-                hold["state"] = 3
-                return
-            hold["state"] = 2                     # 按住 -> 连续走，STM32 回 OK
+        if cur in DIR_KEYS and hold["state"] in (0, 2) and now - hold["t0"] >= HOLD_MS:
+            # 按住 -> 一步接一步走（每步等 DONE），松手后最多再走完当前这一步
+            if hold["state"] == 0:
+                hold["state"], hold["rep"] = 2, 0
+            k = hold["rep"]
+            hold["rep"] = k + 1
             try:
-                link.command(CONT_CMD[cur], expect=("OK",), timeout_ms=600)
+                jog_step(cur, HOLD_CHUNKS_10[k] if k < len(HOLD_CHUNKS_10) else HOLD_FAST_10)
             except LinkError as e:
-                jog_brake()
                 hold["state"] = 3                 # 本次按住不再重试，松手也不补单步
                 if "ERR" in str(e):
                     hint("soft limit X 0-193 Y -50-90 mm. tap LIM to unlock" if st["lim"]
-                         else "STM32 refused %s" % CONT_CMD[cur])
+                         else "STM32 refused jog")
                 else:
-                    hint("LINK lost - braked")
-        elif cur in DIR_KEYS and hold["state"] == 2 and not link.alive(2500):
-            jog_brake()                           # 串口断联时立即刹车
-            hint("LINK lost - braked")
+                    hint("LINK lost - stopped: %s" % e)
+                return
         elif cur in LIFT_KEYS and now - hold["t0"] >= LIFT_HOLD_MS and now - hold["rep"] >= LIFT_REPEAT_MS:
             hold["rep"] = now
             lift_step(cur, wait=False)
@@ -316,16 +322,22 @@ def main():
                     elif name == "GRIP":
                         st["grip"] = GRIP_CLOSE_US if st["grip"] == GRIP_OPEN_US else GRIP_OPEN_US
                         link.servo(3, st["grip"])
+                    elif name in ("PARK", "SAFE", "PICK", "DROP") and not confirmed(name, now):
+                        pass
                     elif name == "PARK":
                         p = link.query_pos()
                         d["park_x10"], d["park_y10"] = p[0], p[1]
                         save_data(d)
                         hint("PARK = (%.1f, %.1f) mm" % (p[0] / 10.0, p[1] / 10.0))
                     elif name == "SAFE":
+                        if d["lift_pick_us"] is not None and st["lift"] <= d["lift_pick_us"] + 50:
+                            raise LinkError("SAFE must be >= 50 us above PICK (%s)" % d["lift_pick_us"])
                         d["lift_safe_us"] = st["lift"]
                         save_data(d)
                         hint("SAFE height = %d us" % st["lift"])
                     elif name == "PICK":
+                        if d["lift_safe_us"] is not None and st["lift"] >= d["lift_safe_us"] - 50:
+                            raise LinkError("PICK must be >= 50 us below SAFE (%s)" % d["lift_safe_us"])
                         d["lift_pick_us"] = st["lift"]
                         save_data(d)
                         hint("PICK height = %d us" % st["lift"])
@@ -385,6 +397,10 @@ def main():
                 if tap:
                     if y >= STRIP[0][1]:
                         if hit(x, y, STRIP[0]) and st["tap"] is not None:
+                            px_new = st["refined"] or st["tap"]
+                            for q in d["points"]:
+                                if (q["pixel"][0] - px_new[0]) ** 2 + (q["pixel"][1] - px_new[1]) ** 2 < 20 ** 2:
+                                    raise LinkError("same dot as point %d - use another dot" % q["id"])
                             n = len(d["points"]) + 1
                             os.makedirs(OUT_DIR, exist_ok=True)
                             photo_path = "%s/pt_%02d.jpg" % (OUT_DIR, n)
@@ -454,7 +470,6 @@ def main():
 
     jog_brake()
     try:
-        link.write("JGS")
         link.servo(1, 0)
         if not st["lim"]:
             link.command("LM1", timeout_ms=1000)   # 退出时恢复软限位
