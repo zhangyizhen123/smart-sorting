@@ -269,6 +269,41 @@ class AppSmokeTest(unittest.TestCase):
         self.assertIn("SP2,1600", w.sent[i - 3:i])
         self.assertIn("SP2,1450", w.sent[i + 1:i + 4])
 
+    def test_hold_moves_continuously_and_brakes_on_release(self):
+        w = self.world
+        w.touches = []
+        self.script = [("hold", button(0, 1), 40),   # 按住 X+ 约 40 帧
+                       ("tap", button(0, 3)),        # 轻点 Y+ -> 单步 2 mm
+                       ("hold", button(1, 2), 40)]   # 按住 升 +
+        self._run_script()
+        sent = w.sent
+        self.assertIn("JGX+", sent)
+        i = sent.index("JGX+")
+        self.assertIn("JGS", sent[i:])
+        self.assertNotIn("JX+20", sent)              # 按住不再补单步
+        self.assertIn("JY+20", sent)                 # 短按仍走一步
+        lifts = [int(c.split(",")[1]) for c in sent if c.startswith("SP2,")]
+        self.assertGreater(len(lifts), 3)            # 按住升降连续调
+        self.assertEqual(lifts, sorted(lifts))
+        self.assertLessEqual(max(lifts), 1700)
+        self.assertEqual(sent[-2:], ["JGS", "SP1,0"])  # 退出时刹车并停旋转
+
+    def test_hold_brakes_when_link_is_lost(self):
+        w = self.world
+        orig = w.handle
+
+        def silent_after_jg(line):
+            if line == "JGX+":
+                w.handle = lambda l: w.sent.append(l)   # STM32 不再应答
+            orig(line)
+        w.handle = silent_after_jg
+        self.script = [("hold", button(0, 1), 400)]
+        self._run_script()
+        i = w.sent.index("JGX+")
+        self.assertIn("JGS", w.sent[i + 1:])
+        # the brake came from the link watchdog while still held, not from the release
+        self.assertIn("LINK lost - braked", Path(self.app.LOG).read_text(encoding="utf-8"))
+
     def _run_script(self):
         # Phase 1: queued touches; then the script, which needs gantry moves between taps.
         w = self.world
@@ -282,6 +317,10 @@ class AppSmokeTest(unittest.TestCase):
                     _, tx, ty = steps.pop(0)
                     w.x10, w.y10 = tx * 10, ty * 10
                     continue
+                if kind == "hold":
+                    _, pt, n = steps.pop(0)
+                    w.touches.append((pt, n))
+                    return True
                 _, pt = steps.pop(0)
                 w.touches.append(pt)
                 return True
@@ -296,8 +335,13 @@ class AppSmokeTest(unittest.TestCase):
                     if not w.touches and not feed_next():
                         w.exit = True
                         return (0, 0, False)
-                    x, y = w.touches.pop(0)
-                    self.queue = [(x, y, True), (x, y, False)]
+                    t = w.touches.pop(0)
+                    if isinstance(t[0], tuple):           # ("hold") entry: n pressed reads
+                        (x, y), n = t
+                        self.queue = [(x, y, True)] * n + [(x, y, False)]
+                    else:
+                        x, y = t
+                        self.queue = [(x, y, True), (x, y, False)]
                 return self.queue.pop(0)
 
         sys.modules["maix"].touchscreen.TouchScreen = Touch

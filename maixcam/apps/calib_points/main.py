@@ -49,6 +49,14 @@ POS_MS = 600
 DRAW_MS = 120
 TAP_RADIUS = 24             # 照片上点选后，在这个半径内找圆点中心
 
+# 按住移动（与 super_remote 一致: 按住超过 HOLD_MS 发 JGX+/JGY- 等连续点动，松手发 JGS 刹车）
+DIR_KEYS = ("X-", "X+", "Y-", "Y+")
+LIFT_KEYS = ("LIFT-", "LIFT+")
+CONT_CMD = {"X+": "JGX+", "X-": "JGX-", "Y+": "JGY+", "Y-": "JGY-"}
+HOLD_MS = 150               # 按住多久转为连续移动
+LIFT_HOLD_MS = 350          # 升降按住多久开始连续调
+LIFT_REPEAT_MS = 100        # 连续调时每 100 ms 走一格（10 us）
+
 _ticks = getattr(time, "ticks_ms", None)
 
 
@@ -206,6 +214,72 @@ def main():
 
     last_beat = last_pos = last_draw = 0
     was_pressed = False
+    names = [["X-", "X+", "Y-", "Y+"],
+             ["STEP", "LIFT-", "LIFT+", "GRIP"],
+             ["REC", "PARK", "DROP", "PICK"],
+             ["SAFE", "UNDO", "TEST", "ZERO"]]
+    # 按住类按键: 方向键短按走一步、按住连续走（松手刹车）；升降按住连续调
+    hold = {"name": None, "t0": 0, "state": 0, "rep": 0}
+
+    def button_at(x, y):
+        if hit(x, y, B_EXIT):
+            return "EXIT"
+        for ri, row in enumerate(rows):
+            for ci, r in enumerate(row):
+                if hit(x, y, r):
+                    return names[ri][ci]
+        return None
+
+    def lift_step(name, wait):
+        us = st["lift"] + (LIFT_STEP_US if name == "LIFT+" else -LIFT_STEP_US)
+        us = max(LIFT_MIN_US, min(LIFT_MAX_US, us))
+        if us == st["lift"]:
+            hint("LIFT limit %d-%d us" % (LIFT_MIN_US, LIFT_MAX_US))
+            return
+        if wait:
+            set_lift(us)
+        else:
+            link.servo(2, us)       # 连续调时不等斜坡，下一步会接着走
+            st["lift"] = us
+
+    def jog_brake():
+        """松手、换键、异常或退出时调用：连续点动中则刹车。"""
+        if hold["state"] == 2:
+            hold["state"] = 0
+            try:
+                link.write("JGS")
+            except Exception as e:
+                log("JGS fail", e)
+
+    def update_hold(cur, now):
+        prev = hold["name"]
+        if cur != prev:
+            if prev in DIR_KEYS:
+                if hold["state"] == 2:
+                    jog_brake()
+                    time.sleep_ms(80)
+                    link.query_pos()
+                elif hold["state"] == 0:          # 短按松手 -> 走一步
+                    step10 = STEPS_10[st["step"]]
+                    link.jog(prev[0], step10 if prev[1] == "+" else -step10)
+                    link.query_pos()
+            hold.update({"name": cur, "t0": now, "state": 0, "rep": now})
+            if cur in LIFT_KEYS:
+                lift_step(cur, wait=False)        # 按下立即走一格
+                hold["state"] = 1
+            return
+        if cur in DIR_KEYS and hold["state"] == 0 and now - hold["t0"] >= HOLD_MS:
+            if not link.alive():
+                hint("LINK lost - not jogging")
+                return
+            link.write(CONT_CMD[cur])             # 按住 -> 连续走，STM32 回 OK
+            hold["state"] = 2
+        elif cur in DIR_KEYS and hold["state"] == 2 and not link.alive(2500):
+            jog_brake()                           # 串口断联时立即刹车
+            hint("LINK lost - braked")
+        elif cur in LIFT_KEYS and now - hold["t0"] >= LIFT_HOLD_MS and now - hold["rep"] >= LIFT_REPEAT_MS:
+            hold["rep"] = now
+            lift_step(cur, wait=False)
 
     while not app.need_exit():
         now = now_ms()
@@ -216,26 +290,12 @@ def main():
         try:
             if st["page"] == "jog":
                 frame = cam.read()
-                if tap:
-                    names = [["X-", "X+", "Y-", "Y+"],
-                             ["STEP", "LIFT-", "LIFT+", "GRIP"],
-                             ["REC", "PARK", "DROP", "PICK"],
-                             ["SAFE", "UNDO", "TEST", "ZERO"]]
-                    name = None
-                    for ri, row in enumerate(rows):
-                        for ci, r in enumerate(row):
-                            if hit(x, y, r):
-                                name = names[ri][ci]
-                    if hit(x, y, B_EXIT):
-                        name = "EXIT"
-                    step10 = STEPS_10[st["step"]]
-                    if name in ("X-", "X+", "Y-", "Y+"):
-                        link.jog(name[0], step10 if name[1] == "+" else -step10)
-                        link.query_pos()
-                    elif name == "STEP":
+                cur = button_at(x, y) if pressed else None
+                update_hold(cur if cur in DIR_KEYS + LIFT_KEYS else None, now)
+                if tap and cur not in DIR_KEYS + LIFT_KEYS:
+                    name = cur
+                    if name == "STEP":
                         st["step"] = (st["step"] + 1) % len(STEPS_10)
-                    elif name in ("LIFT-", "LIFT+"):
-                        set_lift(st["lift"] + (LIFT_STEP_US if name == "LIFT+" else -LIFT_STEP_US))
                     elif name == "GRIP":
                         st["grip"] = GRIP_CLOSE_US if st["grip"] == GRIP_OPEN_US else GRIP_OPEN_US
                         link.servo(3, st["grip"])
@@ -294,7 +354,8 @@ def main():
                         hint("tap anywhere: gripper moves there and lowers to PICK")
                     elif name == "EXIT":
                         break
-                    time.sleep_ms(60)
+                    if name is not None:
+                        time.sleep_ms(60)
 
             elif st["page"] == "tap":
                 frame = None
@@ -342,8 +403,10 @@ def main():
                         set_lift(d["lift_pick_us"])
                         hint("target (%.1f, %.1f) mm - check alignment" % (tgt[0] / 10.0, tgt[1] / 10.0))
         except LinkError as e:
+            jog_brake()
             hint("FAIL: %s" % e)
         except Exception as e:
+            jog_brake()
             hint("ERROR: %s" % e)
             log(traceback.format_exc())
 
@@ -359,7 +422,9 @@ def main():
             disp.show(draw(W, H, st, d, link, frame, rows, B_EXIT, STRIP, PREV_W, PREV_H))
         time.sleep_ms(15)
 
+    jog_brake()
     try:
+        link.write("JGS")
         link.servo(1, 0)
     except Exception:
         pass
