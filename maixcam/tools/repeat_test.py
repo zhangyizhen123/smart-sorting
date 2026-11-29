@@ -17,7 +17,8 @@ import json
 import os
 import sys
 
-sys.path.insert(0, "/maixapp/apps/calib_points")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(1, "/maixapp/apps/calib_points")
 
 from maix import camera, pinmap, time, uart  # noqa: E402
 
@@ -39,6 +40,10 @@ def main():
         n = int(args[args.index("--n") + 1])
     if "--out" in args:
         out = args[args.index("--out") + 1]
+    return run(n, out)
+
+
+def run(n=10, out="/root/sorting/repeat", status=None):
     os.makedirs(out, exist_ok=True)
     with open(CALIB, encoding="utf-8") as f:
         cal = json.load(f)
@@ -64,6 +69,8 @@ def main():
     def L(*a):
         s = " ".join(str(x) for x in a)
         print(s)
+        if status:
+            status(s)
         log.write(s + "\n")
         log.flush()
 
@@ -90,8 +97,16 @@ def main():
 
     for c in ("EN", "MD", "SL,%d,%d,%d,%d" % lim, "LM1"):
         link.command(c, timeout_ms=1000)
-    link.servo(2, SAFE_US)
-    idle(1500)
+    # 升降慢慢抬到高位（每 60 ms 走 20 us），避免舵机瞬间大电流
+    try:
+        cur = (link.query_sv() or (0, SAFE_US, 0))[1] or SAFE_US
+    except LinkError:
+        cur = SAFE_US
+    while cur != SAFE_US:
+        cur = min(SAFE_US, cur + 20) if cur < SAFE_US else max(SAFE_US, cur - 20)
+        link.servo(2, cur)
+        time.sleep_ms(60)
+    idle(800)
     L("R", R, "A", A, "lim", lim, "n", n)
     gx((cal["park_x10"], cal["park_y10"]), 800)
     snap("bg")
@@ -124,6 +139,7 @@ def main():
     link.command("SL,0,1930,-500,900", timeout_ms=1000)
     L("done")
     link.stop = True
+    log.close()
     return 0
 
 
