@@ -3,7 +3,7 @@
 
   python vision/scripts/analyze_repeat.py PHOTO_DIR [--far-mm DIST]
 
-做法：bg.jpg（夹爪不在画面）与 gx_slow_before.jpg 做差，找出夹爪区域作模板；
+做法：far.jpg（夹爪在 A）与 gx_slow_before.jpg（夹爪在 R）做差，取靠近 R 的那块，找出夹爪区域作模板；
 在每组的 before/after 里做模板匹配，after 相对 before 的位移就是这一组累积的偏移。
 像素/mm 用 far.jpg 换算：R->A 的指令距离已知（从 log.txt 读），夹爪在安全高度，
 与托盘平面的换算不同，所以不用标定矩阵。
@@ -27,14 +27,18 @@ def load(p):
     return img
 
 
-def gripper_box(bg, ref, thr=40):
+def gripper_box(bg, ref, near=None, thr=40):
     diff = cv2.absdiff(cv2.GaussianBlur(bg, (5, 5), 0), cv2.GaussianBlur(ref, (5, 5), 0))
     mask = (diff > thr).astype(np.uint8)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    n, lab, stats, _ = cv2.connectedComponentsWithStats(mask)
+    n, lab, stats, cents = cv2.connectedComponentsWithStats(mask)
     if n <= 1:
         raise SystemExit("gripper not found (bg vs ref identical?)")
-    i = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    big = [k for k in range(1, n) if stats[k, cv2.CC_STAT_AREA] >= 0.2 * stats[1:, cv2.CC_STAT_AREA].max()]
+    if near is not None:   # 夹爪在 R 的那一块（另一块是 far 里夹爪在 A 的位置）
+        i = min(big, key=lambda k: (cents[k][0] - near[0]) ** 2 + (cents[k][1] - near[1]) ** 2)
+    else:
+        i = max(big, key=lambda k: stats[k, cv2.CC_STAT_AREA])
     x, y, w, h = stats[i, :4]
     return int(x), int(y), int(w), int(h)
 
@@ -70,14 +74,21 @@ def main(argv=None):
     A = (int(m.group(3)), int(m.group(4)))
     dist_mm = math.hypot(A[0] - R[0], A[1] - R[1]) / 10.0
 
-    bg = load(d / "bg.jpg")
     ref = load(d / "gx_slow_before.jpg")
-    box = gripper_box(bg, ref)
+    far = load(d / "far.jpg")
+    # R 在画面里的大致位置：用标定矩阵（托盘平面）的逆变换，夹爪有视差但足够区分两块
+    near = None
+    calib = d / "machine_calib.json"
+    if calib.exists():
+        import json
+        m = np.array(json.loads(calib.read_text(encoding="utf-8"))["fit"]["matrix"], float).reshape(3, 3)
+        v = np.linalg.inv(m) @ np.array([R[0] / 10.0, R[1] / 10.0, 1.0])
+        near = (v[0] / v[2], v[1] / v[2])
+    box = gripper_box(far, ref, near)
     x, y, w, h = box
     tmpl = ref[y:y + h, x:x + w]
     print("gripper box (px):", box)
 
-    far = load(d / "far.jpg")
     fx, fy, fs = locate(far, tmpl, box, search=max(far.shape))
     far_px = math.hypot(fx - x, fy - y)
     px_per_mm = far_px / dist_mm if dist_mm else float("nan")

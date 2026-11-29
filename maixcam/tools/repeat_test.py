@@ -4,7 +4,7 @@
   python3 repeat_test.py [--n 10] [--out /root/sorting/repeat]
 
   读取 /root/sorting/calib/machine_calib.json，取标定点的中心作为参考点 R、
-  再取离 R 约 60 mm 的点 A（都在相机视野和标定范围内），升降先到安全高度。
+  再取离 R 约 60 mm 的点 A（都在相机视野和标定范围内），升降先到高位 SAFE_US。
   依次做三组测试，每组前后各在 R 拍一张照片：
     gx_slow : GX 往返 R<->A n 次，每次 DONE 之后再等 800 ms（给驱动器斜坡留时间）
     gx_fast : 同上，但 DONE 之后立刻发下一条（现有 app 的做法）
@@ -24,6 +24,7 @@ from maix import camera, pinmap, time, uart  # noqa: E402
 from stm32_link import LinkError, Stm32Link  # noqa: E402
 
 CALIB = "/root/sorting/calib/machine_calib.json"
+SAFE_US = 1700   # 升降高位（calib_points 每次拍照前都抬到 1700 再走 GX）；不读 JSON，那里的 SAFE 可能记错
 
 
 def now_ms():
@@ -41,8 +42,10 @@ def main():
     os.makedirs(out, exist_ok=True)
     with open(CALIB, encoding="utf-8") as f:
         cal = json.load(f)
+    with open(out + "/machine_calib.json", "w", encoding="utf-8") as f:
+        json.dump(cal, f)
     pts = [(p["machine_x10"], p["machine_y10"]) for p in cal["points"]]
-    if len(pts) < 4 or cal.get("lift_safe_us") is None or cal.get("park_x10") is None:
+    if len(pts) < 4 or cal.get("park_x10") is None:
         print("calib incomplete")
         return 1
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
@@ -87,7 +90,7 @@ def main():
 
     for c in ("EN", "MD", "SL,%d,%d,%d,%d" % lim, "LM1"):
         link.command(c, timeout_ms=1000)
-    link.servo(2, cal["lift_safe_us"])
+    link.servo(2, SAFE_US)
     idle(1500)
     L("R", R, "A", A, "lim", lim, "n", n)
     gx((cal["park_x10"], cal["park_y10"]), 800)

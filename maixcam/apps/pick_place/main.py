@@ -44,6 +44,7 @@ SLEW_US_PER_MS = 2                   # 固件舵机斜坡: 每毫秒最多 2 us
 HEART_MS = 1000                      # MD 模式 3 s 无指令自动停机
 MOVE_TIMEOUT_MS = 15000
 TURN_TIMEOUT_MS = 8000
+MOVE_SETTLE_MS = 300                 # GX 回 DONE 后再等: 固件等待时间没算加减速，防止下一条叠在没走完的运动上
 DIFF_THR = 45
 MIN_AREA = 10                        # 小图像素；25% 档 10 mm 物块约 40~60
 TAP_SNAP_PX = 40                     # 点到物块附近这么远内就抓物块中心
@@ -170,6 +171,7 @@ def main():
                 if not pl.in_limits(st["lim"], s[1], s[2]):
                     raise LinkError("target (%.1f, %.1f) mm outside limits" % (s[1] / 10.0, s[2] / 10.0))
                 wait_reply("GX,%d,%d" % (s[1], s[2]), ("DONE",), MOVE_TIMEOUT_MS)
+                wait_ms(MOVE_SETTLE_MS)
             elif kind == "turn":
                 wait_reply("TS%d" % s[1], ("DONE", "OK"), TURN_TIMEOUT_MS)
             elif kind == "wait":
