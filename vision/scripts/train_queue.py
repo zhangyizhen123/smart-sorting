@@ -7,6 +7,7 @@ configs lives in runs/queue/queue.json. Each `tick` makes one decision:
 - our job is running                                     -> nothing to do;
 - our job ended                                          -> mark it done (report.json written) or count a failure;
 - the laptop is on mains power, no PAUSE, the GPU is free -> start the next pending config.
+  "Free" means median utilisation below 40 % and at least 2.5 GB of GPU memory left.
 
 Jobs run through run_experiment.py with --resume-partial, so a job stopped mid-training continues from its
 last.pt (Ultralytics saves it every epoch, so at most one epoch is lost). Jobs are launched with
@@ -66,14 +67,46 @@ def on_mains_power() -> bool:
     return not supplies or any((p / "online").read_text().strip() == "1" for p in supplies)
 
 
-def gpu_busy() -> bool:
-    """True when some process already computes on the GPU (the owner's game or another job)."""
-    try:
-        result = subprocess.run(["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader"],
-                                capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
+BUSY_UTILIZATION = 40         # % GPU utilisation (median of a few samples) that means the owner is using it
+MIN_FREE_MIB = 2500           # memory a YOLO11n-seg 640 batch-8 run needs with some margin
+
+
+def parse_gpu(lines: list[str]) -> tuple[list[int], int]:
+    """Parse `utilization.gpu,memory.used,memory.total` samples -> (utilisations, smallest free MiB)."""
+    utilisations, free = [], None
+    for line in lines:
+        parts = [x.strip() for x in line.split(",")]
+        if len(parts) != 3 or not all(x.isdigit() for x in parts):
+            continue
+        util, used, total = map(int, parts)
+        utilisations.append(util)
+        free = total - used if free is None else min(free, total - used)
+    return utilisations, (free if free is not None else 0)
+
+
+def gpu_busy(samples: int = 5) -> bool:
+    """True when the owner is visibly using the GPU or too little memory is left for training.
+
+    On a WDDM laptop every desktop program (dwm, browsers, chat apps) is listed as a GPU process, so the
+    presence of processes says nothing; utilisation and free memory do.
+    """
+    lines = []
+    for i in range(samples):
+        try:
+            result = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total",
+                                     "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if result.returncode != 0:
+            return False
+        lines += result.stdout.strip().splitlines()[:1]
+        if i + 1 < samples:
+            time.sleep(1)
+    utilisations, free = parse_gpu(lines)
+    if not utilisations:
         return False
-    return result.returncode == 0 and bool(result.stdout.strip())
+    median = sorted(utilisations)[len(utilisations) // 2]
+    return median >= BUSY_UTILIZATION or free < MIN_FREE_MIB
 
 
 class Machine:

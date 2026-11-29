@@ -90,6 +90,10 @@ class TrainQueueTest(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             tq.add(self.root, 'configs/none.json')
 
+    def test_gpu_parsing_ignores_desktop_programs_and_uses_load_and_memory(self):
+        self.assertEqual(tq.parse_gpu(['3, 5134, 8151', 'bad line', '5, 5200, 8151']), ([3, 5], 2951))
+        self.assertEqual(tq.parse_gpu([]), ([], 0))
+
     def test_concurrent_tick_is_skipped(self):
         lock = self.root / 'runs/queue/tick.lock'
         lock.write_text('1')
