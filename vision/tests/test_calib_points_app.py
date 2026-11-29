@@ -237,9 +237,9 @@ class AppSmokeTest(unittest.TestCase):
         # park: jog to x=190 mm, y=85 mm using 10 mm steps (default step 2 mm)
         touches += [button(1, 0)]            # 步长 2 mm -> 10 mm
         touches += [button(0, 1)] * 19 + [button(0, 3)] * 8
-        touches += [button(2, 1)]            # 设停靠点
+        touches += [button(2, 1)] * 2        # 设停靠点（连按两下确认）
         touches += [button(1, 2)] * 10       # 升 + x10 -> 1600 us
-        touches += [button(3, 0)]            # 记录安全高度
+        touches += [button(3, 0)] * 2        # 记录安全高度
         self.targets = [(x, y) for y in (-40, 20, 80) for x in (20, 95, 170)]
         w.dots = [mm_to_px(x, y) for x, y in self.targets]
         script = []
@@ -248,9 +248,9 @@ class AppSmokeTest(unittest.TestCase):
             script += [("tap", button(2, 0))]                      # 记录点
             px, py = mm_to_px(tx, ty)
             script += [("tap", (int(px) + 4, int(py) - 3)), ("tap", strip(0))]  # 点选 + 确认
-        script += [("goto", 150, 85), ("tap", button(2, 2))]       # 记录投放孔
+        script += [("goto", 150, 85), ("tap", button(2, 2)), ("tap", button(2, 2))]  # 记录投放孔
         script += [("tap", button(1, 1))] * 15                       # 降 - x15 -> 1450 us
-        script += [("tap", button(2, 3))]                            # 记录抓取高度
+        script += [("tap", button(2, 3))] * 2                        # 记录抓取高度
         script += [("tap", button(3, 2))]                            # 测试
         qx, qy = mm_to_px(60, 50)
         script += [("tap", (int(round(qx)), int(round(qy))))]        # 点画面 -> 夹爪过去
@@ -282,7 +282,7 @@ class AppSmokeTest(unittest.TestCase):
         self.assertIn("SP2,1600", w.sent[i - 3:i])
         self.assertIn("SP2,1450", w.sent[i + 1:i + 4])
 
-    def test_hold_moves_continuously_and_brakes_on_release(self):
+    def test_hold_steps_with_exact_jogs_never_jg(self):
         w = self.world
         w.touches = []
         self.script = [("hold", button(0, 1), 40),   # 按住 X+ 约 40 帧
@@ -290,32 +290,49 @@ class AppSmokeTest(unittest.TestCase):
                        ("hold", button(1, 2), 40)]   # 按住 升 +
         self._run_script()
         sent = w.sent
-        self.assertIn("JGX+", sent)
-        i = sent.index("JGX+")
-        self.assertIn("JGS", sent[i:])
-        self.assertNotIn("JX+20", sent)              # 按住不再补单步
+        self.assertFalse([c for c in sent if c.startswith("JG")])   # 连续点动位置靠估算，不再使用
+        xs = [c for c in sent if c.startswith("JX")]
+        self.assertEqual(xs[:5], ["JX+20", "JX+20", "JX+20", "JX+50", "JX+50"])
+        self.assertTrue(all(c == "JX+100" for c in xs[5:]))
+        total = sum(int(c[2:]) for c in xs)
+        # bookkeeping == accepted steps (the last one may be refused at the 193 mm soft limit)
+        self.assertIn(w.x10, (total, total - int(xs[-1][2:])))
         self.assertIn("JY+20", sent)                 # 短按仍走一步
         lifts = [int(c.split(",")[1]) for c in sent if c.startswith("SP2,")]
         self.assertGreater(len(lifts), 3)            # 按住升降连续调
         self.assertEqual(lifts, sorted(lifts))
         self.assertLessEqual(max(lifts), 1700)
-        self.assertEqual(sent[-2:], ["JGS", "SP1,0"])  # 退出时刹车并停旋转
+        self.assertEqual(sent[-1], "SP1,0")          # 退出时停旋转
 
-    def test_hold_brakes_when_link_is_lost(self):
+    def test_hold_stops_when_link_is_lost(self):
         w = self.world
         orig = w.handle
+        n = {"jx": 0}
 
-        def silent_after_jg(line):
-            if line == "JGX+":
-                w.handle = lambda l: w.sent.append(l)   # STM32 不再应答
+        def silent_after_two(line):
+            if line.startswith("JX"):
+                n["jx"] += 1
+                if n["jx"] == 3:
+                    w.handle = lambda l: w.sent.append(l)   # STM32 不再应答
             orig(line)
-        w.handle = silent_after_jg
+        w.handle = silent_after_two
         self.script = [("hold", button(0, 1), 400)]
         self._run_script()
-        i = w.sent.index("JGX+")
-        self.assertIn("JGS", w.sent[i + 1:])
-        # the brake came from the link watchdog while still held, not from the release
-        self.assertIn("LINK lost - braked", Path(self.app.LOG).read_text(encoding="utf-8"))
+        self.assertEqual(len([c for c in w.sent if c.startswith("JX")]), 4)  # 4th times out, no 5th
+        self.assertIn("LINK lost - stopped", Path(self.app.LOG).read_text(encoding="utf-8"))
+
+    def test_record_buttons_need_double_tap_and_sane_heights(self):
+        w = self.world
+        self.script = [("tap", button(2, 2)),                       # DROP once -> not saved
+                       ("tap", button(1, 1)), ("tap", button(1, 1)),
+                       ("tap", button(2, 3)), ("tap", button(2, 3)),  # PICK at 1480
+                       ("tap", button(3, 0)), ("tap", button(3, 0))]  # SAFE at 1480 -> refused
+        self._run_script()
+        data = json.loads(Path(self.app.DATA_PATH).read_text(encoding="utf-8"))
+        self.assertIsNone(data["drop_x10"])
+        self.assertEqual(data["lift_pick_us"], 1480)
+        self.assertIsNone(data["lift_safe_us"])
+        self.assertIn("SAFE must be", Path(self.app.LOG).read_text(encoding="utf-8"))
 
     def test_lim_button_unlocks_and_restores_soft_limit(self):
         w = self.world
@@ -329,8 +346,7 @@ class AppSmokeTest(unittest.TestCase):
         log = Path(self.app.LOG).read_text(encoding="utf-8")
         self.assertIn("tap LIM to unlock", log)
         before = w.sent[:w.sent.index("LM0")]
-        self.assertEqual(before.count("JX-20"), 1)   # a refused jog is not retried every frame
-        self.assertEqual(before.count("JGX-"), 1)
+        self.assertEqual(before.count("JX-20"), 2)   # one tap + one held step; neither retried every frame
         self.assertIn("LM0", w.sent)
         self.assertEqual(w.x10, -40)              # two 2 mm steps past the old 0 limit
         self.assertEqual(w.sent[-1], "LM1")       # restored on exit
