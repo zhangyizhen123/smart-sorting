@@ -10,11 +10,12 @@ import train_queue as tq  # noqa: E402
 
 class FakeMachine:
     def __init__(self, root):
-        self.root, self.ac, self.pause, self.busy = root, True, False, False
+        self.root, self.ac, self.pause, self.busy, self.lowmem = root, True, False, False, False
         self.alive, self.reports, self.calls, self.activity = set(), set(), [], None
 
     def mains(self): return self.ac
     def gpu_busy(self): return self.busy
+    def memory_low(self): return self.lowmem
     def paused(self): return self.pause
 
     def start(self, job, config):
@@ -112,6 +113,13 @@ class TrainQueueTest(unittest.TestCase):
         (self.root / 'runs/queue/env.json').write_text(json.dumps({'TEMP': 'D:/sorting/tmp'}))
         env = tq.Machine(self.root).job_env()
         self.assertEqual((env['TEMP'], env['PYTHONUTF8']), ('D:/sorting/tmp', '1'))
+
+    def test_low_host_memory_waits_and_cancelled_jobs_never_run(self):
+        self.m.lowmem = True
+        self.assertEqual(tq.tick(self.root, self.m)['action'], 'host_memory_low')
+        self.m.lowmem = False
+        tq.cancel(self.root, 'a')
+        self.assertEqual(tq.tick(self.root, self.m)['job'], 'b')
 
     def test_concurrent_tick_is_skipped(self):
         lock = self.root / 'runs/queue/tick.lock'

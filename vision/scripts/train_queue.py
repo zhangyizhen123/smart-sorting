@@ -110,6 +110,28 @@ def gpu_busy(samples: int = 5) -> bool:
     return median >= BUSY_UTILIZATION or free < MIN_FREE_MIB
 
 
+MIN_HOST_FREE_MIB = 3000      # physical memory left; below this Windows runs out of commit and workers hang
+
+
+def host_memory_low() -> bool:
+    if os.name != "nt":
+        return False
+    import ctypes
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+    status = MemoryStatus()
+    status.dwLength = ctypes.sizeof(MemoryStatus)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return False
+    return status.ullAvailPhys / 2 ** 20 < MIN_HOST_FREE_MIB or status.ullAvailPageFile / 2 ** 20 < MIN_HOST_FREE_MIB
+
+
 class Machine:
     """Everything tick() asks the outside world; tests replace it."""
 
@@ -121,6 +143,9 @@ class Machine:
 
     def gpu_busy(self) -> bool:
         return gpu_busy()
+
+    def memory_low(self) -> bool:
+        return host_memory_low()
 
     def paused(self) -> bool:
         return (self.root / "runs/queue/PAUSE").exists()
@@ -198,6 +223,16 @@ def add(root: Path, config: str, name: str | None = None) -> dict:
     return entry
 
 
+def cancel(root: Path, name: str) -> dict:
+    """Take a job out of the queue for good (a replaced config); stop it first if it runs."""
+    queue = load(root)
+    entry = next(e for e in queue if e["name"] == name)
+    entry["state"] = "cancelled"
+    event(entry, "cancelled")
+    save(root, queue)
+    return entry
+
+
 def retry(root: Path, name: str) -> dict:
     queue = load(root)
     entry = next(e for e in queue if e["name"] == name)
@@ -248,6 +283,8 @@ def tick(root: Path, machine: Machine) -> dict:
         pending = [e for e in queue if e["state"] == "pending"]
         if pending and machine.gpu_busy():
             decision.update(action="gpu_busy")
+        elif pending and machine.memory_low():
+            decision.update(action="host_memory_low")
         elif pending:
             entry = pending[0]
             machine.start(job_name(entry), entry["config"])
@@ -286,6 +323,8 @@ def main() -> None:
     a.add_argument("--name")
     r = commands.add_parser("retry")
     r.add_argument("--name", required=True)
+    c = commands.add_parser("cancel")
+    c.add_argument("--name", required=True)
     commands.add_parser("status")
     commands.add_parser("tick")
     d = commands.add_parser("daemon")
@@ -297,6 +336,11 @@ def main() -> None:
         result = add(ROOT, args.config, args.name)
     elif args.action == "retry":
         result = retry(ROOT, args.name)
+    elif args.action == "cancel":
+        job = "queue_" + args.name
+        if machine.running(job):
+            machine.stop(job)
+        result = cancel(ROOT, args.name)
     elif args.action == "status":
         result = {"mains": machine.mains(), "paused": machine.paused(),
                   "queue": [{k: e[k] for k in ("name", "state", "failures")} | {"last": e["history"][-1]}
