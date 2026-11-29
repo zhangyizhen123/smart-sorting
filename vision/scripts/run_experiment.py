@@ -527,12 +527,17 @@ def run_training(root: Path, train: dict, out: Path, seed: int, runner=None, res
     if (out / "train").exists():
         if not resume_partial:
             raise FileExistsError(f"Partial training directory exists: {out / 'train'}; inspect before resuming")
-        if not last.exists():
-            raise FileExistsError(f"Partial training directory has no last.pt to resume: {out / 'train'}")
         state_path = out / "train_resumes.json"
         resumes = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else []
-        command = None if (finished or checkpoint_finished)(last) else build_resume_command(train, last)
-        resumes.append({"at": now(), "action": "resume" if command else "already_finished"})
+        if last.exists():
+            command = None if (finished or checkpoint_finished)(last) else build_resume_command(train, last)
+            resumes.append({"at": now(), "action": "resume" if command else "already_finished"})
+        else:
+            # Stopped before the first epoch finished: nothing to resume, so keep the attempt aside and restart.
+            aside = out / ("train_abandoned_" + now().replace(":", "").replace("-", "")[:15])
+            (out / "train").rename(aside)
+            command = build_train_command(root, train, out, seed)
+            resumes.append({"at": now(), "action": "restart_without_checkpoint", "moved_to": aside.name})
         write_json(state_path, resumes)
     else:
         command = build_train_command(root, train, out, seed)

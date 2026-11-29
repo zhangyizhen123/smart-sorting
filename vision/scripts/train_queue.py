@@ -40,6 +40,7 @@ import detached_job  # noqa: E402
 
 MAX_FAILURES = 3
 LOCK_STALE_SECONDS = 600
+STALL_SECONDS = 1800          # a running job that writes nothing for 30 min is hung (an epoch here takes seconds)
 
 
 def now() -> str:
@@ -124,9 +125,23 @@ class Machine:
     def paused(self) -> bool:
         return (self.root / "runs/queue/PAUSE").exists()
 
+    def job_env(self) -> dict:
+        """Base environment plus runs/queue/env.json, e.g. YOLO_CONFIG_DIR and TEMP on the training disk."""
+        env = {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}
+        extra = self.root / "runs/queue/env.json"
+        if extra.exists():
+            env.update({k: str(v) for k, v in json.loads(extra.read_text(encoding="utf-8")).items()})
+        return env
+
     def start(self, job: str, config: str) -> dict:
         command = [sys.executable, str(SCRIPTS / "run_experiment.py"), "run", "--config", config, "--resume-partial"]
-        return detached_job.start(job, command, {"PYTHONUNBUFFERED": "1"})
+        return detached_job.start(job, command, self.job_env())
+
+    def last_activity(self, job: str, config: str) -> float:
+        """Newest modification time among the job log and the experiment's output files."""
+        cfg = json.loads((self.root / config).read_text(encoding="utf-8"))
+        paths = [detached_job.JOBS_DIR / job / "job.log", *(self.root / cfg["output"]).rglob("*")]
+        return max((p.stat().st_mtime for p in paths if p.exists()), default=0.0)
 
     def running(self, job: str) -> bool:
         meta = detached_job.JOBS_DIR / job / "job.json"
@@ -211,6 +226,12 @@ def tick(root: Path, machine: Machine) -> dict:
                 entry["state"] = "pending"
                 event(entry, "stopped", reason="on_battery" if not mains else "pause_file")
                 decision.update(action="stopped", job=entry["name"])
+            elif time.time() - machine.last_activity(job_name(entry), entry["config"]) > STALL_SECONDS:
+                machine.stop(job_name(entry))
+                entry["failures"] += 1
+                entry["state"] = "failed" if entry["failures"] >= MAX_FAILURES else "pending"
+                event(entry, "stalled", failures=entry["failures"])
+                decision.update(action="stalled", job=entry["name"], state=entry["state"])
             else:
                 decision.update(action="running", job=entry["name"])
             continue

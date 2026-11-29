@@ -380,6 +380,23 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertEqual([r['action'] for r in report['training']['resumes']], ['already_finished'])
 
+    def test_attempt_without_checkpoint_is_set_aside_and_restarted(self):
+        self.write_train_manifest([{'image_sha256': '0' * 64, 'group_id': 'train_g'}])
+        out = self.root / 'runs/experiments/exp_test'
+        (out / 'train').mkdir(parents=True)
+        commands = []
+
+        def fresh(command, o):
+            commands.append(command)
+            weights = o / 'train' / 'weights'
+            weights.mkdir(parents=True)
+            (weights / 'best.pt').write_bytes(b'best'); (weights / 'last.pt').write_bytes(b'last')
+
+        report = self.run_exp(self.train_cfg(), train_runner=fresh, resume_partial=True)
+        self.assertNotIn('--resume', commands[0])
+        self.assertEqual(report['training']['resumes'][0]['action'], 'restart_without_checkpoint')
+        self.assertTrue(any(p.name.startswith('train_abandoned_') for p in out.iterdir()))
+
     def test_freeze_suite_copies_and_hashes(self):
         images, labels = self.root / 'new/images', self.root / 'new/labels'
         images.mkdir(parents=True)

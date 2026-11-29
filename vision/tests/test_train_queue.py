@@ -11,7 +11,7 @@ import train_queue as tq  # noqa: E402
 class FakeMachine:
     def __init__(self, root):
         self.root, self.ac, self.pause, self.busy = root, True, False, False
-        self.alive, self.reports, self.calls = set(), set(), []
+        self.alive, self.reports, self.calls, self.activity = set(), set(), [], None
 
     def mains(self): return self.ac
     def gpu_busy(self): return self.busy
@@ -26,6 +26,10 @@ class FakeMachine:
         self.calls.append(('stop', job)); self.alive.discard(job)
 
     def finished(self, config): return config in self.reports
+
+    def last_activity(self, job, config):
+        import time
+        return time.time() if self.activity is None else self.activity
 
 
 class TrainQueueTest(unittest.TestCase):
@@ -93,6 +97,21 @@ class TrainQueueTest(unittest.TestCase):
     def test_gpu_parsing_ignores_desktop_programs_and_uses_load_and_memory(self):
         self.assertEqual(tq.parse_gpu(['3, 5134, 8151', 'bad line', '5, 5200, 8151']), ([3, 5], 2951))
         self.assertEqual(tq.parse_gpu([]), ([], 0))
+
+    def test_hung_job_is_stopped_and_counted(self):
+        tq.tick(self.root, self.m)
+        self.m.activity = 0.0
+        tq.tick(self.root, self.m)                       # stops the hung job and starts it again
+        entry = tq.load(self.root)[0]
+        self.assertEqual([h['event'] for h in entry['history']][-2:], ['stalled', 'started'])
+        self.assertEqual(self.m.calls[1:], [('stop', 'queue_a'), ('start', 'queue_a')])
+        self.assertEqual(entry['failures'], 1)
+
+    def test_job_environment_reads_env_json(self):
+        (self.root / 'runs/queue').mkdir(parents=True, exist_ok=True)
+        (self.root / 'runs/queue/env.json').write_text(json.dumps({'TEMP': 'D:/sorting/tmp'}))
+        env = tq.Machine(self.root).job_env()
+        self.assertEqual((env['TEMP'], env['PYTHONUTF8']), ('D:/sorting/tmp', '1'))
 
     def test_concurrent_tick_is_skipped(self):
         lock = self.root / 'runs/queue/tick.lock'
