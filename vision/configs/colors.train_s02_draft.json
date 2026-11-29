@@ -1,0 +1,47 @@
+{
+ "source": "fitted by vision/scripts/color_prototypes.py from docs/颜色识别/train_s02_颜色标签.csv",
+ "partial": true,
+ "missing": [
+  "skyblue",
+  "red",
+  "black",
+  "orange"
+ ],
+ "summary": "trimmed",
+ "lightness_weight": 0.5,
+ "chroma_weight": 0.3,
+ "max_distance": 14.2,
+ "min_margin": 3.0,
+ "lab_prototypes": {
+  "white": [
+   67.82,
+   -2.13,
+   3.75
+  ],
+  "qing": [
+   29.92,
+   23.02,
+   -49.01
+  ],
+  "yellow": [
+   64.13,
+   -10.68,
+   65.98
+  ],
+  "gray": [
+   44.7,
+   1.05,
+   -3.08
+  ],
+  "green": [
+   44.68,
+   -44.98,
+   34.2
+  ],
+  "purple": [
+   32.7,
+   18.39,
+   -31.46
+  ]
+ }
+}

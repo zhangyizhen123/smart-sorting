@@ -1,0 +1,425 @@
+{
+ "labels": "docs/颜色识别/train_s02_颜色标签.csv",
+ "instances": 254,
+ "images": 31,
+ "lightness_weight": 0.5,
+ "chroma_weight": 0.3,
+ "weight_search": [
+  {
+   "lightness_weight": 0.3,
+   "chroma_weight": 0.0,
+   "wrong": 1,
+   "rejected": 44,
+   "correct": 209
+  },
+  {
+   "lightness_weight": 0.3,
+   "chroma_weight": 0.15,
+   "wrong": 0,
+   "rejected": 18,
+   "correct": 236
+  },
+  {
+   "lightness_weight": 0.3,
+   "chroma_weight": 0.3,
+   "wrong": 1,
+   "rejected": 10,
+   "correct": 243
+  },
+  {
+   "lightness_weight": 0.3,
+   "chroma_weight": 0.5,
+   "wrong": 9,
+   "rejected": 2,
+   "correct": 243
+  },
+  {
+   "lightness_weight": 0.3,
+   "chroma_weight": 1.0,
+   "wrong": 9,
+   "rejected": 4,
+   "correct": 241
+  },
+  {
+   "lightness_weight": 0.5,
+   "chroma_weight": 0.0,
+   "wrong": 3,
+   "rejected": 48,
+   "correct": 203
+  },
+  {
+   "lightness_weight": 0.5,
+   "chroma_weight": 0.15,
+   "wrong": 0,
+   "rejected": 20,
+   "correct": 234
+  },
+  {
+   "lightness_weight": 0.5,
+   "chroma_weight": 0.3,
+   "wrong": 0,
+   "rejected": 12,
+   "correct": 242
+  },
+  {
+   "lightness_weight": 0.5,
+   "chroma_weight": 0.5,
+   "wrong": 9,
+   "rejected": 0,
+   "correct": 245
+  },
+  {
+   "lightness_weight": 0.5,
+   "chroma_weight": 1.0,
+   "wrong": 9,
+   "rejected": 0,
+   "correct": 245
+  },
+  {
+   "lightness_weight": 1.0,
+   "chroma_weight": 0.0,
+   "wrong": 9,
+   "rejected": 44,
+   "correct": 201
+  },
+  {
+   "lightness_weight": 1.0,
+   "chroma_weight": 0.15,
+   "wrong": 0,
+   "rejected": 34,
+   "correct": 220
+  },
+  {
+   "lightness_weight": 1.0,
+   "chroma_weight": 0.3,
+   "wrong": 0,
+   "rejected": 17,
+   "correct": 237
+  },
+  {
+   "lightness_weight": 1.0,
+   "chroma_weight": 0.5,
+   "wrong": 7,
+   "rejected": 4,
+   "correct": 243
+  },
+  {
+   "lightness_weight": 1.0,
+   "chroma_weight": 1.0,
+   "wrong": 9,
+   "rejected": 0,
+   "correct": 245
+  }
+ ],
+ "max_distance": 14.2,
+ "min_margin": 3.0,
+ "prototypes": {
+  "white": [
+   67.82,
+   -2.13,
+   3.75
+  ],
+  "qing": [
+   29.92,
+   23.02,
+   -49.01
+  ],
+  "yellow": [
+   64.13,
+   -10.68,
+   65.98
+  ],
+  "gray": [
+   44.7,
+   1.05,
+   -3.08
+  ],
+  "green": [
+   44.68,
+   -44.98,
+   34.2
+  ],
+  "purple": [
+   32.7,
+   18.39,
+   -31.46
+  ]
+ },
+ "missing_colours": [
+  "skyblue",
+  "red",
+  "black",
+  "orange"
+ ],
+ "leave_one_image_out": {
+  "rows": [
+   "white",
+   "qing",
+   "yellow",
+   "gray",
+   "green",
+   "purple"
+  ],
+  "columns": [
+   "white",
+   "qing",
+   "yellow",
+   "gray",
+   "green",
+   "purple",
+   "reject"
+  ],
+  "matrix": {
+   "white": {
+    "white": 6,
+    "qing": 0,
+    "yellow": 0,
+    "gray": 0,
+    "green": 0,
+    "purple": 0,
+    "reject": 0
+   },
+   "qing": {
+    "white": 0,
+    "qing": 12,
+    "yellow": 0,
+    "gray": 0,
+    "green": 0,
+    "purple": 0,
+    "reject": 8
+   },
+   "yellow": {
+    "white": 0,
+    "qing": 0,
+    "yellow": 20,
+    "gray": 0,
+    "green": 0,
+    "purple": 0,
+    "reject": 0
+   },
+   "gray": {
+    "white": 0,
+    "qing": 0,
+    "yellow": 0,
+    "gray": 14,
+    "green": 0,
+    "purple": 0,
+    "reject": 0
+   },
+   "green": {
+    "white": 0,
+    "qing": 0,
+    "yellow": 0,
+    "gray": 0,
+    "green": 178,
+    "purple": 0,
+    "reject": 0
+   },
+   "purple": {
+    "white": 0,
+    "qing": 0,
+    "yellow": 0,
+    "gray": 0,
+    "green": 0,
+    "purple": 12,
+    "reject": 4
+   }
+  },
+  "total": 254,
+  "correct": 242,
+  "rejected": 12,
+  "wrong": 0,
+  "accuracy": 0.9528
+ },
+ "pairs": [
+  {
+   "pair": "white/gray",
+   "prototype_distance": 13.76,
+   "spread95": [
+    5.69,
+    5.92
+   ],
+   "separable": true
+  },
+  {
+   "pair": "gray/black",
+   "prototype_distance": null,
+   "missing": [
+    "black"
+   ]
+  },
+  {
+   "pair": "qing/skyblue",
+   "prototype_distance": null,
+   "missing": [
+    "skyblue"
+   ]
+  },
+  {
+   "pair": "skyblue/white",
+   "prototype_distance": null,
+   "missing": [
+    "skyblue"
+   ]
+  },
+  {
+   "pair": "red/orange",
+   "prototype_distance": null,
+   "missing": [
+    "red",
+    "orange"
+   ]
+  },
+  {
+   "pair": "yellow/orange",
+   "prototype_distance": null,
+   "missing": [
+    "orange"
+   ]
+  },
+  {
+   "pair": "purple/black",
+   "prototype_distance": null,
+   "missing": [
+    "black"
+   ]
+  },
+  {
+   "pair": "purple/qing",
+   "prototype_distance": 6.79,
+   "spread95": [
+    7.63,
+    8.72
+   ],
+   "separable": false
+  }
+ ],
+ "errors": [
+  {
+   "id": "train_s02_0010_03",
+   "truth": "qing",
+   "predicted": "reject"
+  },
+  {
+   "id": "train_s02_0017_01",
+   "truth": "qing",
+   "predicted": "reject"
+  },
+  {
+   "id": "train_s02_0019_09",
+   "truth": "purple",
+   "predicted": "reject"
+  },
+  {
+   "id": "train_s02_0026_m01",
+   "truth": "qing",
+   "predicted": "reject"
+  },
+  {
+   "id": "train_s02_0027_m02",
+   "truth": "qing",
+   "predicted": "reject"
+  },
+  {
+   "id": "train_s02_0028_01",
+   "truth": "qing",
+   "predicted": "reject"
+  },
+  {
+   "id": "train_s02_0029_01",
+   "truth": "qing",
+   "predicted": "reject"
+  },
+  {
+   "id": "train_s02_0030_02",
+   "truth": "qing",
+   "predicted": "reject"
+  },
+  {
+   "id": "train_s02_0030_09",
+   "truth": "purple",
+   "predicted": "reject"
+  },
+  {
+   "id": "train_s02_0031_02",
+   "truth": "qing",
+   "predicted": "reject"
+  },
+  {
+   "id": "train_s02_0031_06",
+   "truth": "purple",
+   "predicted": "reject"
+  },
+  {
+   "id": "train_s02_0031_09",
+   "truth": "purple",
+   "predicted": "reject"
+  }
+ ],
+ "independent_test": {
+  "labels": "docs/颜色识别/pilot_s01_颜色标签_仅测试.csv",
+  "rows": [
+   "white",
+   "yellow",
+   "gray",
+   "green",
+   "purple"
+  ],
+  "columns": [
+   "white",
+   "yellow",
+   "gray",
+   "green",
+   "purple",
+   "reject"
+  ],
+  "matrix": {
+   "white": {
+    "white": 10,
+    "yellow": 0,
+    "gray": 0,
+    "green": 0,
+    "purple": 0,
+    "reject": 0
+   },
+   "yellow": {
+    "white": 0,
+    "yellow": 8,
+    "gray": 0,
+    "green": 0,
+    "purple": 0,
+    "reject": 0
+   },
+   "gray": {
+    "white": 0,
+    "yellow": 0,
+    "gray": 6,
+    "green": 0,
+    "purple": 0,
+    "reject": 0
+   },
+   "green": {
+    "white": 0,
+    "yellow": 0,
+    "gray": 0,
+    "green": 62,
+    "purple": 0,
+    "reject": 0
+   },
+   "purple": {
+    "white": 0,
+    "yellow": 0,
+    "gray": 0,
+    "green": 0,
+    "purple": 7,
+    "reject": 0
+   }
+  },
+  "total": 93,
+  "correct": 93,
+  "rejected": 0,
+  "wrong": 0,
+  "accuracy": 1.0
+ },
+ "independent_errors": []
+}
