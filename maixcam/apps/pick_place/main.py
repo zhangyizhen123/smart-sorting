@@ -144,7 +144,7 @@ def main():
         while now_ms() - t0 <= timeout_ms:
             for line in link.poll():
                 if line.startswith("ERR"):
-                    raise LinkError("%s -> ERR" % cmd)
+                    raise LinkError("%s -> %s" % (cmd, line))
                 if line in expect:
                     return line
             beat()
@@ -309,7 +309,10 @@ def main():
             hint("STOPPED by EXIT - lifting to safe height")
             safe_stop()
         except LinkError as e:
-            hint("FAIL: %s" % e)
+            if "NOZERO" in str(e):
+                hint("NOT ZEROED: open CALIB app, jog to mark, ZERO x2")
+            else:
+                hint("FAIL: %s" % e)
             safe_stop()
         except Exception as e:
             hint("ERROR: %s" % e)

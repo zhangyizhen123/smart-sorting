@@ -493,7 +493,9 @@ def main():
         except LinkError as e:
             jog_brake()
             msg = str(e)
-            if msg.startswith("J") and "ERR" in msg and st["lim"]:
+            if "NOZERO" in msg:
+                hint("not zeroed since STM32 power-on: jog to mark, ZERO x2")
+            elif msg.startswith("J") and "ERR" in msg and st["lim"]:
                 hint("soft limit X 0-193 Y -50-90 mm. tap LIM to unlock")
             else:
                 hint("FAIL: %s" % msg)

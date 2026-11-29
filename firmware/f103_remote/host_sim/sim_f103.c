@@ -198,6 +198,28 @@ int main(void)
     send_line("LM1");
     wait_ms(50);
 
+    /* ---- 2b. 未对零锁定：ZH 之前 GX/GH 回 ERR,NOZERO 且不发驱动器帧；ZH 后 ZQ,1 ---- */
+    {
+        int n2 = g_tx_n[1], n3 = g_tx_n[2];
+        m = g_tx_n[0];
+        send_line("ZQ");
+        CHECK(wait_reply(m, "ZQ,0\n", 200) != 0xFFFFFFFFu);
+        m = g_tx_n[0];
+        send_line("GX,500,0");
+        CHECK(wait_reply(m, "ERR,NOZERO\n", 300) != 0xFFFFFFFFu);
+        m = g_tx_n[0];
+        send_line("GH");
+        CHECK(wait_reply(m, "ERR,NOZERO\n", 300) != 0xFFFFFFFFu);
+        CHECK(g_tx_n[1] == n2 && g_tx_n[2] == n3);
+        m = g_tx_n[0];
+        send_line("ZH");
+        CHECK(wait_reply(m, "OK\n", 300) != 0xFFFFFFFFu);
+        m = g_tx_n[0];
+        send_line("ZQ");
+        CHECK(wait_reply(m, "ZQ,1\n", 200) != 0xFFFFFFFFu);
+        printf("2b) GX/GH refused before ZH, allowed after\n");
+    }
+
     /* ---- 3. GX：DONE 不早于 加减速模型时间 + 250 ms ---- */
     m = g_tx_n[0];
     {

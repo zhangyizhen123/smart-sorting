@@ -96,12 +96,12 @@ class RepeatTestStopTest(unittest.TestCase):
         sys.modules.pop("maix", None)
         self.tmp.cleanup()
 
-    def run_core(self, stm, n=2):
+    def run_core(self, stm, n=2, jg=False):
         install_fake_maix(stm)
         core = importlib.import_module("repeat_core")
         core.CALIB = str(self.calib)
         out = Path(self.tmp.name) / "out"
-        return core, core.run(n, str(out)), out
+        return core, core.run(n, str(out), jg=jg), out
 
     def test_tool_and_app_copies_match(self):
         self.assertTrue(filecmp.cmp(ROOT / "maixcam/tools/repeat_test.py", APP_DIR / "repeat_core.py",
@@ -115,6 +115,22 @@ class RepeatTestStopTest(unittest.TestCase):
         self.assertEqual(tail, ["JGS", "SL,0,1930,-500,900", "LM1"])
         self.assertNotIn("ST", stm.lines)
         self.assertTrue((out / "log.txt").read_text().rstrip().endswith("done"))
+
+    def test_jg_group_is_opt_in_and_never_parks_afterwards(self):
+        stm = FakeStm32()
+        self.run_core(stm)
+        self.assertFalse(any(l.startswith("JGX") for l in stm.lines))
+        self.assertEqual([l for l in stm.lines if l.startswith("GX")][-1], "GX,0,0")   # 不做 jg 时照常回停靠点
+
+        for m in ("repeat_core", "stm32_link"):
+            sys.modules.pop(m, None)
+        stm = FakeStm32()
+        _, rc, out = self.run_core(stm, jg=True)
+        self.assertEqual(rc, 0)
+        self.assertIn("JGX+", stm.lines)
+        last_gx = [l for l in stm.lines if l.startswith("GX")][-1]
+        self.assertNotEqual(last_gx, "GX,0,0")   # jg 后记账不可信，不回停靠点（11-29 就是回停靠点时撞墙）
+        self.assertIn("Re-zero", (out / "log.txt").read_text())
 
     def test_stm32_timeout_still_sends_stop(self):
         # 最后一条 GX（回停靠点）时 STM32 不回应：11-29 第三次运行的真实情况

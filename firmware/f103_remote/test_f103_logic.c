@@ -17,7 +17,7 @@ static int g_fail = 0;
 static void test_valid_commands(void)
 {
     static const char *const ok[] = {
-        "?", "PS", "ps", "MD", "AT", "EN", "ST", "ZH", "GH", "SQ", "SO", "IT", "PG",
+        "?", "PS", "ps", "MD", "AT", "EN", "ST", "ZH", "ZQ", "zq", "GH", "SQ", "SO", "IT", "PG",
         "LM0", "LM1", "LM", "LM?", "JGS", "JGX+", "jgx-", "JGY+", "JGY-",
         "JX+10", "JX-10", "JY5", "GX,1250,830", "gx,-5,+20", "SL,0,1930,-500,900",
         "SP1,1500", "SP3,0", "PK,1067", "WK,1000", "WK?", "TP,15,100", "TG,1000,3",
@@ -28,7 +28,7 @@ static void test_valid_commands(void)
         "[    0.000000] Booting Linux on physical CPU 0x0", "Hit any key to stop autoboot:  0",
         "STOP", "PSX", "GX,100", "GX,1,2,3", "GX 100 200", "GX,,100,200", "SP4,1500", "SP1,-5",
         "SP1", "SL,0,1,2", "JX", "JX+", "JXa", "TS", "TS-1", "RT", "JGZ+", "LM2",
-        "PK", "TP,1", "\x01\x02", "PS\xc0", "GX,123456789,1", "login:", "root@maixcam:~#", NULL
+        "PK", "ZQ1", "TP,1", "\x01\x02", "PS\xc0", "GX,123456789,1", "login:", "root@maixcam:~#", NULL
     };
     unsigned i;
 
