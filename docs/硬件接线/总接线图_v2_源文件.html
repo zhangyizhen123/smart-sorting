@@ -1,0 +1,149 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1600px;height:1295px;background:#fff;font-family:"WenQuanYi Zen Hei",sans-serif;color:#222;position:relative}
+.b{position:absolute;border:2.5px solid;border-radius:12px;padding:10px 14px}
+.t{font-size:23px;font-weight:bold;text-align:center}
+.s{font-size:13px;color:#666;text-align:center;line-height:1.5}
+.r{position:absolute;font-size:14.5px;white-space:nowrap}
+.r b{display:inline-block;width:62px;font-size:16px}
+.small{font-size:12.5px;color:#555}
+.red{color:#c62828}
+.new{background:#fff3b0;border-radius:4px;padding:0 4px}
+.tag{position:absolute;font-size:12px;font-weight:bold;color:#fff;background:#e53935;border-radius:10px;padding:1px 8px}
+svg{position:absolute;left:0;top:0}
+.box2{position:absolute;border:2px solid;border-radius:8px;padding:6px 10px;font-size:14px;line-height:1.55;background:#fff}
+</style></head><body>
+<div style="position:absolute;left:0;top:16px;width:1600px" class="t"><span style="font-size:34px">三轴步进 + 三舵机（PCA9685）总接线图 v2</span></div>
+<div style="position:absolute;left:0;top:64px;width:1600px" class="s">在 2026-11-29 原图基础上修订：信号接法与板上 f103_remote 固件一致不变；<span class="new">黄底</span> = 本版新增或改动（供电分路、急停、保险丝、相机供电、箭头方向、预留引脚）</div>
+
+<!-- MaixCAM -->
+<div class="b" style="left:30px;top:105px;width:310px;height:250px;border-color:#1e6fd9;background:#eef4fd">
+ <div class="t" style="color:#1e6fd9">MaixCAM 2</div>
+ <div class="s">视觉 + 超级遥控器 / 舵机遥控器 app<br>/dev/ttyS0，115200 8N1，指令以 \n 结尾</div>
+</div>
+<div class="r" style="left:48px;top:200px"><b>A28</b>U0T（发）</div>
+<div class="r" style="left:48px;top:240px"><b>A29</b>U0R（收）</div>
+<div class="r" style="left:48px;top:280px"><b>GND</b>→ 公共地</div>
+<div class="r" style="left:48px;top:318px"><span class="new">供电：USB-C 5V ← 逻辑降压 B</span></div>
+
+<!-- STM32 -->
+<div class="b" style="left:410px;top:105px;width:410px;height:395px;border-color:#e07b00;background:#fff8ec">
+ <div class="t" style="color:#e07b00">STM32F103C8T6</div>
+ <div class="s">USART1 相机 · USART2 X+转盘 · USART3 Y · 软件 I2C 舵机板</div>
+</div>
+<div class="r" style="left:428px;top:200px"><b>PA10</b>USART1_RX ← 相机 A28</div>
+<div class="r" style="left:428px;top:240px"><b>PA9</b>USART1_TX → 相机 A29</div>
+<div class="r" style="left:428px;top:285px;color:#1a9a4a"><b>PA2</b>USART2_TX → X + 转盘（同一根）</div>
+<div class="r" style="left:428px;top:320px;color:#e07b00"><b>PB10</b>USART3_TX → Y</div>
+<div class="r" style="left:428px;top:355px;color:#0e7c86"><b>PB6</b>I2C SCL → 舵机板 SCL</div>
+<div class="r" style="left:428px;top:390px;color:#0e7c86"><b>PB7</b>I2C SDA ↔ 舵机板 SDA</div>
+<div class="r small" style="left:428px;top:425px"><b style="font-size:14px">5V/GND</b><span class="new">← 逻辑降压 B（不再与舵机共用）</span></div>
+<div class="r small" style="left:428px;top:455px"><span class="new">预留：PB12 光电输入、PB13 急停状态（都耐 5V，固件未实现）</span></div>
+<div class="r small" style="left:428px;top:476px;color:#999">PA6 / PA7 / PB0 已释放，不接；PA3、PB11 不接（驱动器只收不发）</div>
+
+<!-- PCA9685 -->
+<div class="b" style="left:895px;top:105px;width:320px;height:395px;border-color:#0e7c86;background:#ecf7f8">
+ <div class="t" style="color:#0e7c86">PCA9685 舵机驱动板</div>
+ <div class="s">16 路 12 位 PWM · I2C 地址 0x40 · 50 Hz</div>
+</div>
+<div class="r" style="left:912px;top:180px"><b class="red">VCC</b>← STM32 3.3V（逻辑）</div>
+<div class="r" style="left:912px;top:212px"><b>GND</b>← 公共地</div>
+<div class="r" style="left:912px;top:244px"><b style="color:#0e7c86">SCL</b>← PB6</div>
+<div class="r" style="left:912px;top:276px"><b style="color:#0e7c86">SDA</b>↔ PB7</div>
+<div class="r" style="left:912px;top:308px"><b style="color:#7b3fbf">OE</b>→ GND（低电平使能）</div>
+<div class="r" style="left:912px;top:340px"><b class="red">V+</b><span class="new">← 舵机降压 A，并 1000µF 电容</span></div>
+<div class="r" style="left:912px;top:385px;font-weight:bold;color:#0e7c86">舵机通道（指令 SPn 对应 CH(n−1)）</div>
+<div class="r" style="left:912px;top:410px;font-size:13.5px">CH0=SP1 旋转 · CH1=SP2 升降 · CH2=SP3 夹爪</div>
+<div class="r small red" style="left:912px;top:440px">插舵机前看丝印 G / V+ / S；插反会烧</div>
+<div class="r small" style="left:912px;top:462px">舵机线：棕/黑 = GND，红 = V+，橙/黄 = 信号</div>
+
+<!-- servos -->
+<div class="b" style="left:1265px;top:105px;width:305px;height:118px;border-color:#7b3fbf;background:#f5effc">
+ <div style="font-size:18px;font-weight:bold;color:#7b3fbf">SP1 上层旋转 · CH0</div>
+ <div style="font-size:13.5px;margin-top:4px">现为 360° 连续舵机：只能控转速</div>
+ <div style="font-size:12.5px;margin-top:3px" class="new">建议换同外形 180° 定位舵机，接线不变</div>
+</div>
+<div class="b" style="left:1265px;top:243px;width:305px;height:118px;border-color:#7b3fbf;background:#f5effc">
+ <div style="font-size:18px;font-weight:bold;color:#7b3fbf">SP2 中间升降 · CH1</div>
+ <div style="font-size:13.5px;margin-top:4px">180°，上电保持 1500 µs</div>
+ <div style="font-size:12.5px;margin-top:3px;color:#666">可用范围、安全/抓取高度待实测</div>
+</div>
+<div class="b" style="left:1265px;top:381px;width:305px;height:118px;border-color:#7b3fbf;background:#f5effc">
+ <div style="font-size:18px;font-weight:bold;color:#7b3fbf">SP3 下层夹爪 · CH2</div>
+ <div style="font-size:13.5px;margin-top:4px">180°，当前 开 1900 / 合 1300 µs</div>
+ <div style="font-size:12.5px;margin-top:3px;color:#666">夹紧别给死 1300，防堵转发热</div>
+</div>
+
+<!-- drivers -->
+<div class="b" style="left:30px;top:585px;width:490px;height:150px;border-color:#1a9a4a;background:#eef8f1">
+ <div style="font-size:21px;font-weight:bold;color:#1a9a4a">驱动器 X　<span style="font-size:15px;color:#222">PD42S1 · 地址 01 · ← USART2</span></div>
+ <div style="font-size:14px;line-height:1.7;margin-top:6px">R/B/L ← STM32 PA2（只接这一根）　T/A/H 不接<br>24V+ / 24V− ← 24V 动力母线（急停之后）<br><span class="small">面板：通信位置 115200，MODBUS 失能，细分 16</span></div>
+</div>
+<div class="b" style="left:555px;top:585px;width:490px;height:150px;border-color:#e07b00;background:#fff6ec">
+ <div style="font-size:21px;font-weight:bold;color:#e07b00">驱动器 Y　<span style="font-size:15px;color:#222">PD42S1 · 地址 02 · ← USART3</span></div>
+ <div style="font-size:14px;line-height:1.7;margin-top:6px">R/B/L ← STM32 PB10（只接这一根）　T/A/H 不接<br>24V+ / 24V− ← 24V 动力母线（急停之后）<br><span class="small">面板：通信位置 115200，MODBUS 失能，细分 16</span></div>
+</div>
+<div class="b" style="left:1080px;top:585px;width:490px;height:150px;border-color:#1a9a4a;background:#eef8f1">
+ <div style="font-size:21px;font-weight:bold;color:#1a9a4a">转盘 TT　<span style="font-size:15px;color:#222">PD42S1 · 地址 03 · ← USART2</span></div>
+ <div style="font-size:14px;line-height:1.7;margin-top:6px">R/B/L ← STM32 PA2（与 X 并联）　T/A/H 不接<br>24V+ / 24V− ← 24V 动力母线（急停之后）<br><span class="small">X 与转盘地址必须不同，否则两台一起动</span></div>
+</div>
+
+<!-- power tree -->
+<div class="b" style="left:30px;top:770px;width:1540px;height:290px;border-color:#c62828;background:#fff5f5">
+ <div style="font-size:20px;font-weight:bold;color:#c62828">供电（<span class="new">本版重做</span>）：急停只断执行机构，逻辑不断电</div>
+</div>
+<div class="box2" style="left:50px;top:830px;width:170px;border-color:#c62828">24V 开关电源<br><span class="small">≥ 6A</span></div>
+<div class="box2" style="left:265px;top:830px;width:190px;border-color:#c62828"><span class="new">总开关 + 保险丝</span><br><span class="small">10A 慢熔，紧接电源正极</span></div>
+<div class="box2" style="left:510px;top:830px;width:200px;border-color:#c62828"><span class="new">急停按钮</span><br><span class="small">蘑菇头，常闭触点串在 24V+</span></div>
+<div class="box2" style="left:770px;top:830px;width:250px;border-color:#c62828">24V 动力母线<br><span class="small">→ X / Y / 转盘 三台驱动器 24V+</span></div>
+<div class="box2" style="left:1080px;top:830px;width:470px;border-color:#7b3fbf"><span class="new">舵机降压 A</span>：24V → 5V，持续 ≥ 5A、峰值 ≥ 8A<br><span class="small">→ 只给 PCA9685 V+；V+ 端并 1000–2200 µF / 16V 电解电容</span></div>
+<div class="box2" style="left:265px;top:960px;width:560px;border-color:#1e6fd9"><span class="new">逻辑降压 B</span>：24V（取自急停之前）→ 5V，≥ 3A<br><span class="small">→ STM32 5V 脚、MaixCAM 2 USB-C；急停时相机和 STM32 不掉电，能报状态</span></div>
+<div class="box2" style="left:880px;top:960px;width:670px;border-color:#555"><b>接地</b>：24V−、两个降压模块 −、三台驱动器 GND、STM32、PCA9685、相机 GND 汇到一点（24V− 端子）<br><span class="small">舵机大电流回地直接走降压 A，不要经过 STM32 板上的 GND</span></div>
+
+<!-- notes -->
+<div class="b" style="left:30px;top:1080px;width:1540px;height:195px;border-color:#888;background:#f7f7f7;font-size:14.5px;line-height:1.75">
+ <b>必须遵守</b><br>
+ 1. 舵机电源严禁从 STM32 的 5V 脚或相机取；PCA9685 的 OE 必须接 GND，否则 16 路全部关闭。<br>
+ 2. 急停或断电后驱动器位置清零、STM32 记账作废：恢复供电后先把夹爪对准托盘零点标记再发 <b>ZH</b>，转盘同时回到 0 号格。<br>
+ 3. 调试时 STM32 板上 USB 与 5V 脚不要同时供电（会互相倒灌）。线径：24V 主线 ≥ 1 mm²（18 AWG），舵机 5V ≥ 0.5 mm²（20 AWG）。<br>
+ 4. 驱动器只接收、不回传，位置靠 STM32 累加，会漂移，没有堵转检测；软限位 X 0–193 mm、Y −50–90 mm 保持开启。<br>
+ <span class="small">线色：蓝 = 相机 UART　绿 = USART2　橙 = USART3　青 = I2C　紫 = 舵机 PWM / 舵机电源　红 = 24V　来源：stm32_snapshot/f103_remote_main.c（2026-11-29 核对）、原图 总接线图_v1_原图_2026-11-29.png</span>
+</div>
+
+<svg width="1600" height="1330">
+ <defs>
+  <marker id="ab" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1e6fd9"/></marker>
+  <marker id="ag" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1a9a4a"/></marker>
+  <marker id="ao" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#e07b00"/></marker>
+  <marker id="at" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0e7c86"/></marker>
+  <marker id="ap" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7b3fbf"/></marker>
+  <marker id="ar" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#c62828"/></marker>
+ </defs>
+ <!-- camera uart -->
+ <line x1="200" y1="210" x2="405" y2="210" stroke="#1e6fd9" stroke-width="2.5" marker-end="url(#ab)"/>
+ <line x1="405" y1="250" x2="200" y2="250" stroke="#1e6fd9" stroke-width="2.5" marker-end="url(#ab)"/>
+ <!-- i2c -->
+ <line x1="680" y1="366" x2="860" y2="366" stroke="#0e7c86" stroke-width="2.5"/>
+ <polyline points="860,366 875,254 905,254" fill="none" stroke="#0e7c86" stroke-width="2.5" marker-end="url(#at)"/>
+ <polyline points="660,401 880,401 890,286 905,286" fill="none" stroke="#0e7c86" stroke-width="2.5" marker-end="url(#at)" marker-start="url(#at)"/>
+ <!-- servo pwm -->
+ <polyline points="1215,300 1245,300 1245,164 1262,164" fill="none" stroke="#7b3fbf" stroke-width="2.5" marker-end="url(#ap)"/>
+ <line x1="1245" y1="302" x2="1262" y2="302" stroke="#7b3fbf" stroke-width="2.5" marker-end="url(#ap)"/>
+ <line x1="1245" y1="440" x2="1262" y2="440" stroke="#7b3fbf" stroke-width="2.5" marker-end="url(#ap)"/>
+ <line x1="1245" y1="300" x2="1245" y2="440" stroke="#7b3fbf" stroke-width="2.5"/>
+ <!-- usart2 -->
+ <polyline points="520,500 520,545 275,545 275,580" fill="none" stroke="#1a9a4a" stroke-width="2.5" marker-end="url(#ag)"/>
+ <polyline points="520,545 1325,545 1325,580" fill="none" stroke="#1a9a4a" stroke-width="2.5" marker-end="url(#ag)"/>
+ <text x="290" y="568" font-size="13" fill="#1a9a4a" font-weight="bold">USART2（PA2）→ X 与转盘共用一根，靠地址 01 / 03 区分</text>
+ <!-- usart3 -->
+ <polyline points="700,500 700,525 800,525 800,580" fill="none" stroke="#e07b00" stroke-width="2.5" marker-end="url(#ao)"/>
+ <text x="712" y="518" font-size="13" fill="#e07b00" font-weight="bold">USART3（PB10）→ Y</text>
+ <!-- power arrows -->
+ <line x1="220" y1="858" x2="262" y2="858" stroke="#c62828" stroke-width="2.5" marker-end="url(#ar)"/>
+ <line x1="455" y1="858" x2="507" y2="858" stroke="#c62828" stroke-width="2.5" marker-end="url(#ar)"/>
+ <line x1="710" y1="858" x2="767" y2="858" stroke="#c62828" stroke-width="2.5" marker-end="url(#ar)"/>
+ <line x1="1020" y1="858" x2="1077" y2="858" stroke="#c62828" stroke-width="2.5" marker-end="url(#ar)"/>
+ <polyline points="480,858 480,935 400,935 400,957" fill="none" stroke="#1e6fd9" stroke-width="2.5" marker-end="url(#ab)"/>
+ <text x="488" y="925" font-size="12.5" fill="#1e6fd9">急停之前分出</text>
+</svg>
+</body></html>
