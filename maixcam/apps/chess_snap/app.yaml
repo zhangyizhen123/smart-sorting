@@ -1,0 +1,8 @@
+id: chess_snap
+name: Chess Snap
+name[zh]: 棋盘格拍照
+version: 0.1.0
+icon: icon.png
+author: user
+desc: Save checkerboard photos for lens distortion calibration (no UART)
+desc[zh]: 拍棋盘格照片用于镜头畸变标定，不用串口、不会让机械动
