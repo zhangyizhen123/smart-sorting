@@ -47,6 +47,8 @@
 来源：用户本机 `stm32_snapshot/f103_remote/f103_remote_main.c`（当前板上固件）和 `maixcam_app_snapshot/{super_remote,servo_remote}/main.py`，2026-11-29 核对。这两个快照目录目前不在仓库里。
 
 - 串口：MaixCAM 2 `/dev/ttyS0`（A28=UART0_TX → STM32 PA10，A29=UART0_RX ← STM32 PA9，共地），115200 8N1，每条指令以 `\n` 结尾。STM32 应答 `READY` / `OK` / `DONE` / `ERR` / `POS,x,y,slot` / `SV,a,b,c`。
+  - **ttyS0 同时是 MaixCAM 的 U-Boot/内核控制台**（`4880000.ax_uart`，`earlycon` 与 U-Boot `console=ttyS0`，2026-11-29 核实）。开机日志会发给 STM32，STM32 每行回 `ERR`，若 STM32 先上电，这些回包会打断 U-Boot 自动启动、卡在开机界面。已把 U-Boot `bootdelay` 由 0 改为 -2（不检查按键直接启动；备份在设备 `/root/uboot_env_backup_20261129.txt`，回退 `fw_setenv bootdelay 0`）。若仍卡住，先给 MaixCAM 上电、进桌面后再给 STM32 上电，并考虑在 STM32 TX→A29 之间串 1 kΩ 电阻防止反向供电。
+  - 往 `/maixapp/apps/app.info` 追加条目要先写 `.new`、检查无空字节、`mv` 后 `sync`：11-29 一次设备崩溃把未落盘的 app.info 截成尾部全 `\0`，启动器显示 "No app installed"。
 - 天车：X、Y、转盘是三台 PD42S1 驱动器（地址 X=01、Y=02、转盘=03，X 与转盘共用 USART2，Y 用 USART3）。坐标单位 0.1 mm。
   - `GX,x,y` 绝对移动，到点回 `DONE`；软限位开启时越界回 `ERR`，不运动。`GH` 回到 (0,0)。
   - `JX±n` / `JY±n` 相对点动（仅 MD 模式）；`PS` 查位置。
