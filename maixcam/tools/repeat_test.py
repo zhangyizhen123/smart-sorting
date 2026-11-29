@@ -11,10 +11,16 @@
     jg      : 每次 JGX+ 连续点动 0.8 s 后 JGS，再 GX 回 R（连续点动的位置是固件按时间估算的）
   另拍 bg.jpg（夹爪在停靠点，不在画面里）和 far.jpg（夹爪在 A，用来换算像素/mm）。
   照片拿到电脑上用 vision/scripts/analyze_repeat.py 算夹爪偏移。
+
+  退出保护（2026-11-29 事故后加）：不管是正常结束、串口超时、Ctrl+C，还是 ssh 断开
+  （SIGHUP）/被 kill（SIGTERM），都会进 safe_stop：先 JGS 停连续点动、恢复默认软限位；
+  没正常跑完的再发 ST 急停锁存，让天车和转盘停在原地（下一个 app 启动时会先发 EN）。
+  不碰舵机：本测试只设过 SP2（高位），乱写舵机反而会让夹爪动。
 """
 
 import json
 import os
+import signal
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -26,6 +32,44 @@ from stm32_link import LinkError, Stm32Link  # noqa: E402
 
 CALIB = "/root/sorting/calib/machine_calib.json"
 SAFE_US = 1700   # 升降高位（calib_points 每次拍照前都抬到 1700 再走 GX）；不读 JSON，那里的 SAFE 可能记错
+DEFAULT_SL = "SL,0,1930,-500,900"
+
+
+class Interrupted(Exception):
+    pass
+
+
+def _on_signal(signum, frame):
+    raise Interrupted("signal %d" % signum)
+
+
+def install_signal_handlers():
+    """ssh 断开（SIGHUP）、kill（SIGTERM）、Ctrl+C 都变成异常，保证 finally 里的 safe_stop 会执行。"""
+    for name in ("SIGTERM", "SIGHUP", "SIGINT"):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            signal.signal(sig, _on_signal)
+        except (ValueError, OSError):   # 不在主线程（例如从 app 里调用）时不能装
+            pass
+
+
+def safe_stop(link, finished, log=None):
+    """退出前一定执行。每条指令都单独 try，STM32 不回应也不会卡住。返回实际发出的指令。"""
+    cmds = ["JGS", DEFAULT_SL, "LM1"]
+    if not finished:
+        cmds.append("ST")
+    sent = []
+    for c in cmds:
+        try:
+            reply = link.command(c, timeout_ms=400)
+        except Exception as e:  # noqa: BLE001 - 清理阶段什么错都不能再往外抛
+            reply = "no reply (%s)" % e
+        sent.append(c)
+        if log:
+            log("safe_stop", c, "->", reply)
+    return sent
 
 
 def now_ms():
@@ -68,13 +112,31 @@ def run(n=10, out="/root/sorting/repeat", status=None):
 
     def L(*a):
         s = " ".join(str(x) for x in a)
-        print(s)
-        if status:
-            status(s)
         log.write(s + "\n")
         log.flush()
+        try:   # ssh 断开后 print 会抛 BrokenPipeError，不能让它打断清理
+            print(s, flush=True)
+            if status:
+                status(s)
+        except Exception:  # noqa: BLE001
+            pass
 
     link.log = lambda *a: log.write(" ".join(str(x) for x in a) + "\n")
+    finished = False
+    try:
+        _run_motion(link, cal, R, A, lim, n, out, L)
+        finished = True
+    finally:
+        safe_stop(link, finished, L)
+        L("done" if finished else "aborted: stopped (ST latched, send EN or MD to clear)")
+        link.stop = True
+        log.flush()
+        os.fsync(log.fileno())
+        log.close()
+    return 0
+
+
+def _run_motion(link, cal, R, A, lim, n, out, L):
     cam = camera.Camera(640, 480)
 
     def snap(name):
@@ -136,16 +198,15 @@ def run(n=10, out="/root/sorting/repeat", status=None):
     snap("jg_after")
 
     gx((cal["park_x10"], cal["park_y10"]), 800)
-    link.command("SL,0,1930,-500,900", timeout_ms=1000)
-    L("done")
-    link.stop = True
-    log.close()
-    return 0
 
 
 if __name__ == "__main__":
+    install_signal_handlers()
     try:
         sys.exit(main())
     except LinkError as e:
         print("LINK ERROR", e)
         sys.exit(2)
+    except Interrupted as e:
+        print("INTERRUPTED", e)
+        sys.exit(3)
