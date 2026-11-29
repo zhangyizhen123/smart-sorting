@@ -65,7 +65,7 @@ int f1_cmd_valid(const char *line)
     size_t   n = 0u;
     const char *s;
     static const char *const kExact[] = {
-        "?", "PS", "MD", "AT", "EN", "ST", "ZH", "GH", "SQ", "SO", "IT", "PG",
+        "?", "PS", "MD", "AT", "EN", "ST", "ZH", "ZQ", "GH", "SQ", "SO", "IT", "PG",
         "LM", "LM0", "LM1", "LM?", "JGS", "JGX+", "JGX-", "JGY+", "JGY-", NULL
     };
     unsigned k;

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """天车重复定位测试（在 MaixCAM 上运行，先退出 calib_points / pick_place 释放串口和相机）
 
-  python3 repeat_test.py [--n 10] [--out /root/sorting/repeat]
+  python3 repeat_test.py [--n 10] [--out /root/sorting/repeat] [--jg]
 
   读取 /root/sorting/calib/machine_calib.json，取标定点的中心作为参考点 R、
   再取离 R 约 60 mm 的点 A（都在相机视野和标定范围内），升降先到高位 SAFE_US。
   依次做三组测试，每组前后各在 R 拍一张照片：
     gx_slow : GX 往返 R<->A n 次，每次 DONE 之后再等 800 ms（给驱动器斜坡留时间）
     gx_fast : 同上，但 DONE 之后立刻发下一条（现有 app 的做法）
-    jg      : 每次 JGX+ 连续点动 0.8 s 后 JGS，再 GX 回 R（连续点动的位置是固件按时间估算的）
+    jg      : 只在加 --jg 时做。每次 JGX+ 连续点动 0.8 s 后 JGS，再 GX 回 R。原固件按时间估算连续点动位置，
+              每次往 X− 漂约 4 mm，10 次约 40 mm——做完记账已经不可信，所以 jg 组做完不回停靠点，
+              必须重新对零后才能再跑任何 GX（11-29 连跑三遍未对零，累计漂约 120 mm，回停靠点时撞墙）。
   另拍 bg.jpg（夹爪在停靠点，不在画面里）和 far.jpg（夹爪在 A，用来换算像素/mm）。
   照片拿到电脑上用 vision/scripts/analyze_repeat.py 算夹爪偏移。
 
@@ -84,10 +86,10 @@ def main():
         n = int(args[args.index("--n") + 1])
     if "--out" in args:
         out = args[args.index("--out") + 1]
-    return run(n, out)
+    return run(n, out, jg="--jg" in args)
 
 
-def run(n=10, out="/root/sorting/repeat", status=None):
+def run(n=10, out="/root/sorting/repeat", status=None, jg=False):
     os.makedirs(out, exist_ok=True)
     with open(CALIB, encoding="utf-8") as f:
         cal = json.load(f)
@@ -124,8 +126,10 @@ def run(n=10, out="/root/sorting/repeat", status=None):
     link.log = lambda *a: log.write(" ".join(str(x) for x in a) + "\n")
     finished = False
     try:
-        _run_motion(link, cal, R, A, lim, n, out, L)
+        _run_motion(link, cal, R, A, lim, n, out, L, jg)
         finished = True
+        if jg:
+            L("WARNING: JG group done - position bookkeeping is no longer trusted. Re-zero (mark + ZERO x2) before any GX.")
     finally:
         safe_stop(link, finished, L)
         L("done" if finished else "aborted: stopped (ST latched, send EN or MD to clear)")
@@ -136,7 +140,7 @@ def run(n=10, out="/root/sorting/repeat", status=None):
     return 0
 
 
-def _run_motion(link, cal, R, A, lim, n, out, L):
+def _run_motion(link, cal, R, A, lim, n, out, L, jg=False):
     cam = camera.Camera(640, 480)
 
     def snap(name):
@@ -187,6 +191,10 @@ def _run_motion(link, cal, R, A, lim, n, out, L):
         idle(1200)
         snap(name + "_after")
 
+    if not jg:
+        gx((cal["park_x10"], cal["park_y10"]), 800)
+        return
+
     idle(800)
     snap("jg_before")
     for _ in range(n):
@@ -196,8 +204,7 @@ def _run_motion(link, cal, R, A, lim, n, out, L):
         idle(600)
         gx(R, 800)
     snap("jg_after")
-
-    gx((cal["park_x10"], cal["park_y10"]), 800)
+    # 不回停靠点：记账已漂移，停在 R（工作区中部）最安全
 
 
 if __name__ == "__main__":
@@ -206,6 +213,8 @@ if __name__ == "__main__":
         sys.exit(main())
     except LinkError as e:
         print("LINK ERROR", e)
+        if "NOZERO" in str(e):
+            print("STM32 has not been zeroed since power-on: open calib_points, jog to the mark, press ZERO twice")
         sys.exit(2)
     except Interrupted as e:
         print("INTERRUPTED", e)

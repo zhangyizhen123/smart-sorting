@@ -948,6 +948,10 @@ static int32_t LimYHi(void) { return s_lim ? (s_yhi10 * CNT_PER_MM10_Y) : ( LIM_
 
 static uint8_t s_auto = 0u;        /* 0=手动 1=自动 */
 static uint8_t s_estop = 0u;
+/* 未对零锁定（2026-11-29 撞墙事故后加，见 docs/实机事故记录.md）：
+ * 没有限位开关，上电/复位后记账 (0,0) 只是"复位时夹爪恰好在的位置"，不是零点标记。
+ * ZH 之前拒绝 GX/GH（回 ERR,NOZERO），只允许点动去对零点标记；ZQ 查询（ZQ,0 / ZQ,1）。 */
+static uint8_t s_homed = 0u;
 static uint8_t s_link_lost = 0u;       /* 急停锁存 */
 
 static void StopAll(void)
@@ -1299,9 +1303,15 @@ static void Handle(char *line)
         Reply("OK\n");
         return;
     }
+    if ((strcmp(line, "ZQ") == 0) || (strcmp(line, "zq") == 0))
+    {
+        Reply(s_homed ? "ZQ,1\n" : "ZQ,0\n");
+        return;
+    }
     if ((strcmp(line, "ZH") == 0) || (strcmp(line, "zh") == 0))
     {
         JogStop();
+        s_homed = 1u;
         s_x_cnt = 0;
         s_y_cnt = 0;
         s_slot = 0;
@@ -1335,6 +1345,11 @@ static void Handle(char *line)
         cx = x10 * CNT_PER_MM10_X;
         cy = y10 * CNT_PER_MM10_Y;
 
+        if (s_homed == 0u)
+        {
+            Reply("ERR,NOZERO\n");
+            return;
+        }
         if ((cx < LimXLo()) || (cx > LimXHi()) ||
             (cy < LimYLo()) || (cy > LimYHi()))
         {
@@ -1351,6 +1366,11 @@ static void Handle(char *line)
     /* GH: 回零点(绝对位置 0) */
     if ((strcmp(line, "GH") == 0) || (strcmp(line, "gh") == 0))
     {
+        if (s_homed == 0u)
+        {
+            Reply("ERR,NOZERO\n");
+            return;
+        }
         JogStop();
         GoAbsCnt(0, 0);
         Reply("DONE\n");
