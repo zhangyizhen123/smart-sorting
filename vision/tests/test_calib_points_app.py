@@ -1,0 +1,370 @@
+"""Smoke-run the MaixCAM calib_points app against fake maix modules and a fake STM32.
+
+Drives a full session (set park, safe height, record 9 points with photo taps,
+record drop hole and pick height, test move, exit) and checks the saved JSON
+and the exact commands sent to the STM32.  MaixPy itself cannot run on a PC,
+so drawing calls are no-ops here; this test covers the control flow.
+"""
+
+import importlib
+import json
+import math
+import sys
+import tempfile
+import time as _time
+import types
+import unittest
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parents[2] / "maixcam" / "apps" / "calib_points"
+
+W, H = 640, 480
+# fake world: gantry mm -> pixel homography
+T = (2.1, 0.35, 120.0, -0.05, 1.2, 60.0, 0.0002, 0.0021, 1.0)
+
+
+def mm_to_px(x, y):
+    w = T[6] * x + T[7] * y + T[8]
+    return ((T[0] * x + T[1] * y + T[2]) / w, (T[3] * x + T[4] * y + T[5]) / w)
+
+
+class Clock:
+    t = 0
+
+
+class FakeImage:
+    def __init__(self, w=W, h=H, dots=()):
+        self.w, self.h, self.dots = w, h, list(dots)
+        self.off = (0, 0)
+
+    def width(self):
+        return self.w
+
+    def height(self):
+        return self.h
+
+    def resize(self, w, h):
+        return FakeImage(w, h)
+
+    def crop(self, x, y, w, h):
+        c = FakeImage(w, h, self.dots)
+        c.off = (x, y)
+        return c
+
+    def to_format(self, fmt):
+        return self
+
+    def to_bytes(self):
+        ox, oy = self.off
+        out = bytearray()
+        for y in range(self.h):
+            for x in range(self.w):
+                dark = any(math.hypot(x + ox - dx, y + oy - dy) <= 5 for dx, dy in self.dots)
+                out.append(30 if dark else 210)
+        return bytes(out)
+
+    def save(self, path):
+        Path(path).write_bytes(b"jpg")
+
+    def __getattr__(self, name):  # draw_* no-ops
+        if name.startswith("draw_"):
+            return lambda *a, **k: None
+        raise AttributeError(name)
+
+
+class World:
+    """Fake STM32 + touchscreen script shared by the fake maix modules."""
+
+    def __init__(self):
+        self.x10 = self.y10 = 0
+        self.sv = [0, 1500, 0]
+        self.sent = []
+        self.rx = b""
+        self.touches = []   # list of (x, y) taps; each becomes press then release
+        self.dots = []      # dots visible in the next camera frame
+        self.exit = False
+
+    def handle(self, line):
+        self.sent.append(line)
+        r = "ERR"
+        if line in ("EN", "MD", "LM1", "ZH"):
+            r = "OK"
+            if line == "ZH":
+                self.x10 = self.y10 = 0
+        elif line == "?":
+            r = "READY"
+        elif line == "PS":
+            r = "POS,%d,%d,0" % (self.x10, self.y10)
+        elif line == "SQ":
+            r = "SV,%d,%d,%d" % tuple(self.sv)
+        elif line.startswith("SP"):
+            ch, us = line[2:].split(",")
+            self.sv[int(ch) - 1] = int(us)
+            r = "OK"
+        elif line.startswith("GX,"):
+            _, x, y = line.split(",")
+            x, y = int(x), int(y)
+            if 0 <= x <= 1930 and -500 <= y <= 900:
+                self.x10, self.y10 = x, y
+                r = "DONE"
+        elif line.startswith("JX") or line.startswith("JY"):
+            d = int(line[2:])
+            if line[1] == "X":
+                self.x10 += d
+            else:
+                self.y10 += d
+            r = "DONE"
+        self.rx += (r + "\n").encode()
+
+
+def install_fake_maix(world):
+    maix = types.ModuleType("maix")
+
+    app = types.SimpleNamespace(need_exit=lambda: world.exit)
+
+    class Display:
+        def width(self):
+            return W
+
+        def height(self):
+            return H
+
+        def show(self, img):
+            pass
+
+    class Touch:
+        def __init__(self):
+            self.queue = []
+
+        def read(self):
+            if not self.queue:
+                if world.touches:
+                    x, y = world.touches.pop(0)
+                    self.queue = [(x, y, True), (x, y, False)]
+                else:
+                    world.exit = True
+                    return (0, 0, False)
+            return self.queue.pop(0)
+
+    class Camera:
+        def __init__(self, w, h):
+            pass
+
+        def read(self):
+            return FakeImage(dots=world.dots)
+
+    class Uart:
+        def __init__(self, dev, baud):
+            pass
+
+        def write(self, data):
+            for line in data.decode().split("\n"):
+                if line:
+                    world.handle(line)
+
+        def read(self, n):
+            d, world.rx = world.rx[:n], world.rx[n:]
+            return d
+
+    def sleep_ms(ms):
+        Clock.t += ms
+        _time.sleep(0.0002)  # let the link's reader thread run
+
+    maix.app = app
+    maix.display = types.SimpleNamespace(Display=Display)
+    maix.touchscreen = types.SimpleNamespace(TouchScreen=Touch)
+    maix.camera = types.SimpleNamespace(Camera=Camera)
+    maix.uart = types.SimpleNamespace(UART=Uart)
+    maix.pinmap = types.SimpleNamespace(set_pin_function=lambda *a: None)
+    maix.time = types.SimpleNamespace(ticks_ms=lambda: Clock.t, sleep_ms=sleep_ms)
+    colors = {n: n for n in ("COLOR_BLACK", "COLOR_WHITE", "COLOR_GRAY", "COLOR_GREEN",
+                             "COLOR_RED", "COLOR_YELLOW", "COLOR_BLUE")}
+    maix.image = types.SimpleNamespace(Image=lambda w, h: FakeImage(w, h),
+                                       Format=types.SimpleNamespace(FMT_GRAYSCALE=1), **colors)
+    sys.modules["maix"] = maix
+
+
+def button(row, col):
+    """Centre of a jog-page button (matches grid_row layout in main.py)."""
+    g, n = 6, 4
+    w = (W - g * (n + 1)) // n
+    x = g + col * (w + g) + w // 2
+    y = H // 2 + 8 + row * 56 + 25
+    return (x, y)
+
+
+def strip(col):
+    g, n = 6, 3
+    w = (W - g * (n + 1)) // n
+    return (g + col * (w + g) + w // 2, H - 46 + 21)
+
+
+class AppSmokeTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.world = World()
+        install_fake_maix(self.world)
+        sys.path.insert(0, str(APP_DIR))
+        for m in ("main", "calib_math", "stm32_link"):
+            sys.modules.pop(m, None)
+        self.app = importlib.import_module("main")
+        self.app.OUT_DIR = self.tmp.name
+        self.app.DATA_PATH = self.tmp.name + "/machine_calib.json"
+        self.app.LOG = self.tmp.name + "/log.txt"
+        # the reader thread in Stm32Link reads the fake UART concurrently; fine for the fake
+
+    def tearDown(self):
+        sys.path.remove(str(APP_DIR))
+        sys.modules.pop("maix", None)
+        self.tmp.cleanup()
+
+    def test_full_session(self):
+        w = self.world
+        touches = []
+        # park: jog to x=190 mm, y=85 mm using 10 mm steps (default step 2 mm)
+        touches += [button(1, 0)]            # 步长 2 mm -> 10 mm
+        touches += [button(0, 1)] * 19 + [button(0, 3)] * 8
+        touches += [button(2, 1)]            # 设停靠点
+        touches += [button(1, 2)] * 10       # 升 + x10 -> 1600 us
+        touches += [button(3, 0)]            # 记录安全高度
+        self.targets = [(x, y) for y in (-40, 20, 80) for x in (20, 95, 170)]
+        w.dots = [mm_to_px(x, y) for x, y in self.targets]
+        script = []
+        for (tx, ty) in self.targets:
+            script.append(("goto", tx, ty))
+            script += [("tap", button(2, 0))]                      # 记录点
+            px, py = mm_to_px(tx, ty)
+            script += [("tap", (int(px) + 4, int(py) - 3)), ("tap", strip(0))]  # 点选 + 确认
+        script += [("goto", 150, 85), ("tap", button(2, 2))]       # 记录投放孔
+        script += [("tap", button(1, 1))] * 15                       # 降 - x15 -> 1450 us
+        script += [("tap", button(2, 3))]                            # 记录抓取高度
+        script += [("tap", button(3, 2))]                            # 测试
+        qx, qy = mm_to_px(60, 50)
+        script += [("tap", (int(round(qx)), int(round(qy))))]        # 点画面 -> 夹爪过去
+        script += [("tap", strip(2))]                                # 返回
+        self.script = script
+        w.touches = touches
+        self._run_script()
+        data = json.loads(Path(self.app.DATA_PATH).read_text(encoding="utf-8"))
+        self.assertEqual(data["park_x10"], 1900)
+        self.assertEqual(data["park_y10"], 800)
+        self.assertEqual(data["lift_safe_us"], 1600)
+        self.assertEqual(len(data["points"]), 9)
+        self.assertTrue(all(p["refined"] for p in data["points"]))
+        self.assertLess(data["fit"]["loo_max_mm"], 0.5)
+        # every photo was taken with the gripper at park and lift at safe height
+        gx_all = [s for s in w.sent if s.startswith("GX,")]
+        gx = gx_all[:9]
+        self.assertTrue(all(s == "GX,1900,800" for s in gx))
+        self.assertEqual(w.sent[:3], ["EN", "MD", "LM1"])
+        self.assertEqual((data["drop_x10"], data["drop_y10"]), (1500, 850))
+        self.assertEqual(data["lift_pick_us"], 1450)
+        # test move: safe height first, then GX to the tapped point (~60, 50 mm), then lower
+        test_gx = [s for s in gx_all if s != "GX,1900,800"]
+        self.assertEqual(len(test_gx), 1)
+        _, tx, ty = test_gx[0].split(",")
+        self.assertLess(abs(int(tx) - 600), 10)
+        self.assertLess(abs(int(ty) - 500), 10)
+        i = w.sent.index(test_gx[0])
+        self.assertIn("SP2,1600", w.sent[i - 3:i])
+        self.assertIn("SP2,1450", w.sent[i + 1:i + 4])
+
+    def test_hold_moves_continuously_and_brakes_on_release(self):
+        w = self.world
+        w.touches = []
+        self.script = [("hold", button(0, 1), 40),   # 按住 X+ 约 40 帧
+                       ("tap", button(0, 3)),        # 轻点 Y+ -> 单步 2 mm
+                       ("hold", button(1, 2), 40)]   # 按住 升 +
+        self._run_script()
+        sent = w.sent
+        self.assertIn("JGX+", sent)
+        i = sent.index("JGX+")
+        self.assertIn("JGS", sent[i:])
+        self.assertNotIn("JX+20", sent)              # 按住不再补单步
+        self.assertIn("JY+20", sent)                 # 短按仍走一步
+        lifts = [int(c.split(",")[1]) for c in sent if c.startswith("SP2,")]
+        self.assertGreater(len(lifts), 3)            # 按住升降连续调
+        self.assertEqual(lifts, sorted(lifts))
+        self.assertLessEqual(max(lifts), 1700)
+        self.assertEqual(sent[-2:], ["JGS", "SP1,0"])  # 退出时刹车并停旋转
+
+    def test_hold_brakes_when_link_is_lost(self):
+        w = self.world
+        orig = w.handle
+
+        def silent_after_jg(line):
+            if line == "JGX+":
+                w.handle = lambda l: w.sent.append(l)   # STM32 不再应答
+            orig(line)
+        w.handle = silent_after_jg
+        self.script = [("hold", button(0, 1), 400)]
+        self._run_script()
+        i = w.sent.index("JGX+")
+        self.assertIn("JGS", w.sent[i + 1:])
+        # the brake came from the link watchdog while still held, not from the release
+        self.assertIn("LINK lost - braked", Path(self.app.LOG).read_text(encoding="utf-8"))
+
+    def _run_script(self):
+        # Phase 1: queued touches; then the script, which needs gantry moves between taps.
+        w = self.world
+        orig_handle = w.handle
+        steps = list(self.script)
+
+        def feed_next():
+            while steps:
+                kind = steps[0][0]
+                if kind == "goto":
+                    _, tx, ty = steps.pop(0)
+                    w.x10, w.y10 = tx * 10, ty * 10
+                    continue
+                if kind == "hold":
+                    _, pt, n = steps.pop(0)
+                    w.touches.append((pt, n))
+                    return True
+                _, pt = steps.pop(0)
+                w.touches.append(pt)
+                return True
+            return False
+
+        class Touch:
+            def __init__(self):
+                self.queue = []
+
+            def read(self):
+                if not self.queue:
+                    if not w.touches and not feed_next():
+                        w.exit = True
+                        return (0, 0, False)
+                    t = w.touches.pop(0)
+                    if isinstance(t[0], tuple):           # ("hold") entry: n pressed reads
+                        (x, y), n = t
+                        self.queue = [(x, y, True)] * n + [(x, y, False)]
+                    else:
+                        x, y = t
+                        self.queue = [(x, y, True), (x, y, False)]
+                return self.queue.pop(0)
+
+        sys.modules["maix"].touchscreen.TouchScreen = Touch
+        self.app.touchscreen = sys.modules["maix"].touchscreen
+        self.app.main()
+        w.handle = orig_handle
+
+
+
+
+class AsciiScreenTextTest(unittest.TestCase):
+    """MaixCAM's default font has no CJK glyphs (they render as '?'),
+    so every non-docstring string literal in the app must be ASCII."""
+
+    def test_string_literals_are_ascii(self):
+        import io
+        import tokenize
+        for name in ("main.py", "stm32_link.py", "calib_math.py"):
+            src = (APP_DIR / name).read_text(encoding="utf-8")
+            for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+                if tok.type == tokenize.STRING and not tok.string.startswith('"' * 3):
+                    self.assertTrue(tok.string.isascii(), "%s:%d %s" % (name, tok.start[0], tok.string))
+
+
+if __name__ == "__main__":
+    unittest.main()
