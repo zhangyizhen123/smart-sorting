@@ -37,7 +37,9 @@ def plan(session, seed, spec):
     rng.shuffle(items)
     rows = []
     for i, (scene, n) in enumerate(items, 1):
-        if scene == "比赛式":
+        if scene == "比赛式" and len(SIZES) == 1:   # 只有一档尺寸：从全部块里取 12 块不同的
+            chosen = blocks.draw(n)
+        elif scene == "比赛式":
             chosen = []
             for s, c in cats.draw(6):
                 a, b = pairs.draw(1)[0]
@@ -69,6 +71,7 @@ if __name__ == "__main__":
         sys.argv.remove("--accept1")
         SHAPES[:] = ["圆柱", "正方体", "圆锥", "球"]
         COLORS[:] = ["白", "天蓝", "红", "绿"]
+        SIZES[:] = ["100%"]   # 只有 40 mm 的块，共 16 块
     ev, tr = plan("eval_s03", 20261129, EVAL), plan("train_s04", 20261130, TRAIN)
     out = sys.argv[1] if len(sys.argv) > 1 else "capture_plan.csv"
     with open(out, "w", newline="", encoding="utf-8-sig") as f:
