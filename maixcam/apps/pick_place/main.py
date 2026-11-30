@@ -6,7 +6,7 @@
   依赖 calib_points 写好的 /root/sorting/calib/machine_calib.json
   （像素->天车单应矩阵、停靠点、投放孔、安全高度、抓取高度）。
 
-  用法（开机先对零点，与 calib_points 相同）:
+  用法（开机先对零点，与 calib_points 相同；新固件未对零时不动，旧固件要先点屏幕确认已对零）:
     1. 托盘清空 -> BG 拍背景
     2. 摆上物块 -> SCAN，画面上标出检测到的物块（与背景做差，任何颜色都行）
     3. 点画面上的物块（或任意位置）-> 夹爪过去、降到抓取高度、夹住、抬起、
@@ -197,11 +197,13 @@ def main():
 
     def pick_at(px, py, blob=None):
         tgt = pl.pixel_to_machine10(calib, px, py)
-        hint("pick (%.1f, %.1f) mm" % (tgt[0] / 10.0, tgt[1] / 10.0))
+        pick_us, lift_info = pl.pick_lift_us(calib, blob)
+        hint("pick (%.1f, %.1f) mm, lift %d us %s" % (tgt[0] / 10.0, tgt[1] / 10.0, pick_us,
+                                                       ("size %d" % lift_info["size_mm"]) if "size_mm" in lift_info else "fixed"))
         st["busy"] = True
         t0 = now_ms()
         try:
-            run(pl.pick_plan(calib, tgt, GRIP_OPEN_US, GRIP_CLOSE_US, slot=st["slot"]))
+            run(pl.pick_plan(calib, tgt, GRIP_OPEN_US, GRIP_CLOSE_US, slot=st["slot"], pick_us=pick_us))
         finally:
             st["busy"] = False
         ok = None
@@ -211,6 +213,7 @@ def main():
         rec = {"t_ms": t0, "pixel": [round(px, 1), round(py, 1)], "machine_x10": tgt[0],
                "machine_y10": tgt[1], "slot": st["slot"], "removed": ok,
                "color": blob["color"] if blob else None, "area": blob["area"] if blob else None,
+               "pick_us": pick_us, "lift": lift_info,
                "cycle_ms": now_ms() - t0}
         try:
             with open(PICKS_LOG, "a", encoding="utf-8") as f:
@@ -220,6 +223,26 @@ def main():
         st["result"] = {True: "picked OK", False: "MISS - still there", None: "done (no BG check)"}[ok]
         hint("%s  %.1fs" % (st["result"], rec["cycle_ms"] / 1000.0))
         return ok
+
+    def zero_state():
+        """True 已对零 / False 未对零（新固件 ZQ）/ None 旧固件不支持 ZQ，无法判断。"""
+        try:
+            return link.command("ZQ", prefix="ZQ,", timeout_ms=800).strip() == "ZQ,1"
+        except LinkError:
+            return None
+
+    def go_ready():
+        run([("lift", calib["lift_safe_us"]), ("grip", GRIP_OPEN_US),
+             ("move", calib["park_x10"], calib["park_y10"])])
+        st["ready"] = True
+        if os.path.exists(BG_PATH):
+            try:
+                st["bg"] = small_bytes(image.load(BG_PATH))
+                hint("loaded old BG - tap BG again if light changed")
+            except Exception as e:
+                log("bg load fail", e)
+        if st["bg"] is None:
+            hint("empty the tray, then tap BG")
 
     # ---- 启动
     calib, missing = None, ["calib file"]
@@ -238,17 +261,14 @@ def main():
             sv = link.query_sv()
             if sv and sv[1]:
                 st["lift"] = sv[1]
-            run([("lift", calib["lift_safe_us"]), ("grip", GRIP_OPEN_US),
-                 ("move", calib["park_x10"], calib["park_y10"])])
-            st["ready"] = True
-            if os.path.exists(BG_PATH):
-                try:
-                    st["bg"] = small_bytes(image.load(BG_PATH))
-                    hint("loaded old BG - tap BG again if light changed")
-                except Exception as e:
-                    log("bg load fail", e)
-            if st["bg"] is None:
-                hint("empty the tray, then tap BG")
+            z = zero_state()
+            if z is True:
+                go_ready()
+            elif z is False:
+                hint("NOT ZEROED since STM32 power-on: exit, CALIB app -> jog to mark, ZERO x2")
+            else:
+                st["need_zero_ok"] = True
+                hint("old STM32 firmware: zero in CALIB app first, then tap screen to start")
         else:
             hint("calib missing: " + ", ".join(missing))
     except (LinkError, Abort) as e:
@@ -264,7 +284,10 @@ def main():
         try:
             if tap and hit(x, y, B_EXIT):
                 break
-            if tap and st["ready"]:
+            if tap and st.get("need_zero_ok") and not st["ready"]:
+                st["need_zero_ok"] = False       # 旧固件：操作者确认已对零后才第一次走坐标
+                go_ready()
+            elif tap and st["ready"]:
                 name = None
                 for r, n in zip(STRIP, NAMES):
                     if hit(x, y, r):

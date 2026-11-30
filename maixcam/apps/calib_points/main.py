@@ -111,7 +111,13 @@ def save_data(d):
     tmp = DATA_PATH + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())     # 设备脏页 30 s 才落盘，断电会丢（11-29 app.info 就是这么坏的）
     os.replace(tmp, DATA_PATH)
+    try:
+        os.sync()
+    except Exception:
+        pass
 
 
 def refit(d):
