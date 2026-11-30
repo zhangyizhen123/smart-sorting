@@ -44,3 +44,6 @@ runs/experiments/*/cache/
 /jobs/
 /keys/
 /session_digest/
+
+# ---- Claude Code 个人设置（项目级共享设置在 .claude/settings.json）----
+.claude/settings.local.json
