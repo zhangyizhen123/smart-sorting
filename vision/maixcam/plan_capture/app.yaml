@@ -1,0 +1,8 @@
+id: plan_capture
+name: Plan Capture
+name[zh]: 清单拍照
+version: 0.1.0
+icon: icon.png
+author: user
+desc: Shoot the eval_s03/train_s04 sessions photo by photo from the capture plan, camera locked; light test mode
+desc[zh]: 按拍摄清单逐张拍评估集和训练集，曝光、增益、白平衡锁定；含灯光测试。不用串口、不会让机械动
