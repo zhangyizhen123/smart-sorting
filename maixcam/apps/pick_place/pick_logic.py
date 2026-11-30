@@ -17,6 +17,7 @@ import lift_math as lm
 DEFAULT_LIMITS = (0, 1930, -500, 900)
 FREE_LIMIT = 3000           # 固件 LIM_FREE_10: SL 参数不能超出 +-300 mm
 LIMIT_MARGIN = 50           # 在记录过的位置外再留 5 mm
+MIN_LIFT_GAP_US = 50        # 与 calib_points 的检查一致：安全高度至少比抓取高度高 50 us
 
 
 def load_calib(path):
@@ -30,6 +31,14 @@ def load_calib(path):
     for k in ("park_x10", "drop_x10", "lift_safe_us", "lift_pick_us"):
         if d.get(k) is None:
             missing.append(k.replace("_x10", ""))
+    # 11-29 早上那份标定 SAFE=PICK=1300、PARK=DROP=(0,0)：抓取时升降根本不动、投放就在停靠点。
+    # 标定 app 现在会拦，但旧文件要在这里拦住，提示重新记录。
+    if d.get("lift_safe_us") is not None and d.get("lift_pick_us") is not None \
+            and d["lift_safe_us"] < d["lift_pick_us"] + MIN_LIFT_GAP_US:
+        missing.append("SAFE must be >= PICK + %d us (re-record SAFE/PICK)" % MIN_LIFT_GAP_US)
+    if d.get("park_x10") is not None and d.get("drop_x10") is not None \
+            and (d["park_x10"], d.get("park_y10")) == (d["drop_x10"], d.get("drop_y10")):
+        missing.append("DROP equals PARK (re-record DROP over the hole)")
     return d, missing
 
 

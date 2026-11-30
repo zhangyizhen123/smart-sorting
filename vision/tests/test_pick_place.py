@@ -394,6 +394,16 @@ class AppSmokeTest(unittest.TestCase):
         self.assertIn("GX,1900,850", self.world.sent)                         # 确认后才回停靠点
         self.assertIn("old STM32 firmware", Path(app.LOG).read_text(encoding="utf-8"))
 
+    def test_stale_calib_with_no_lift_gap_is_rejected(self):
+        d = json.loads(self.calib_path.read_text())
+        d.update(lift_safe_us=1300, lift_pick_us=1300, drop_x10=1900, drop_y10=850)   # 11-29 早上那份的毛病
+        self.calib_path.write_text(json.dumps(d))
+        app = self.run_app([strip(0), strip(3)])
+        self.assertFalse([s for s in self.world.sent if s.startswith(("GX", "SP2", "SP3"))])
+        log = Path(app.LOG).read_text(encoding="utf-8")
+        self.assertIn("SAFE must be", log)
+        self.assertIn("DROP equals PARK", log)
+
     def test_missing_calib_disables_buttons(self):
         self.calib_path.write_text(json.dumps({"points": []}))
         app = self.run_app([strip(0), strip(3)])
