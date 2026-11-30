@@ -2,8 +2,8 @@
 
     python3 board_eval.py /root/models/shape_seg/shape_seg.mud /root/shape_eval/images /root/shape_eval/out
 
-Per image it writes <stem>.json (boxes, classes, scores, per-call time) and one grayscale mask PNG per object
-(<stem>_<k>.png, box-sized, as MaixPy returns it). Thresholds match the PC evaluation: conf 0.25, IoU 0.7,
+Per image it writes <stem>.json (boxes, classes, scores, per-call time) and one raw grayscale mask per object
+(<stem>_<k>.u8, uint8 row-major, box-sized, as MaixPy returns it). Thresholds match the PC evaluation: conf 0.25, IoU 0.7,
 then a cross-class (agnostic) NMS at IoU 0.7, which MaixPy's own per-class NMS does not do.
 """
 import json, os, sys
@@ -46,9 +46,11 @@ def main(mud, src, out):
         for k, o in enumerate(objs):
             row = {"x": o.x, "y": o.y, "w": o.w, "h": o.h, "class_id": o.class_id, "score": o.score}
             if o.seg_mask is not None:
-                row["mask"] = f"{stem}_{k}.png"
+                # MaixPy cannot save GRAYSCALE as PNG; write the raw uint8 bytes (row-major, mask_w x mask_h).
+                row["mask"] = f"{stem}_{k}.u8"
                 row["mask_w"], row["mask_h"] = o.seg_mask.width(), o.seg_mask.height()
-                o.seg_mask.save(os.path.join(out, row["mask"]))
+                with open(os.path.join(out, row["mask"]), "wb") as f:
+                    f.write(bytes(o.seg_mask.to_bytes()))
             rows.append(row)
         with open(os.path.join(out, stem + ".json"), "w") as f:
             json.dump({"image": name, "width": img.width(), "height": img.height(), "ms": dt, "objects": rows}, f)
