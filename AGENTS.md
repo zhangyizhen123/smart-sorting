@@ -105,7 +105,7 @@
 - 能从仓库、建模文件、网上查到的不问人；物块尺寸查 `models/blocks_40mm`。
 - 数据：`pilot_s01` 照片**永不用于训练**（只可诊断、量化校准）；评估集只用副本，不在诊断集上反复调参。比赛用截短的小托盘。
 - 比赛策略：抓取可靠优先于速度；拿不准就跳过；第 7 类（不认识的）不抓。
-- 模型：渲染 + 实拍微调最好（simreal_ft_lowlr_v1 + 跨类别 NMS 在 s02_unseen30 上 90.76%，诊断用）；板上后处理也要用跨类别 NMS。MaixHub 只能训分类/检测，不能训分割，分割模型自己训、用 Pulsar2 转 axmodel（`models/deploy_maixcam2/`）。
+- 模型：渲染 + 实拍微调最好（simreal_ft_lowlr_v1 + 跨类别 NMS 在 s02_unseen30 上 90.76%，诊断用）；板上后处理也要用跨类别 NMS。MaixHub 只能训分类/检测，不能训分割，分割模型自己训、用 Pulsar2 转 axmodel。simreal_ft_lowlr_v1 已转好并上板（2026-11-30，`models/deploy_maixcam2/out/`，哈希见 `SHA256SUMS`）：单次推理中位 19.5 ms，含后处理和跨类别 NMS 中位 28 ms；板上与电脑的精度对比进行中。MaixPy 自带 NMS 只做同类去重，跨类别 NMS 在应用层做（参考 `models/deploy_maixcam2/board_eval.py`）。默认演示模型仍是 `stl_shape_joint_v4`。
 - 训练机 yhj（借用的 RTX 5060 笔记本，Tailscale + ssh，连不上 GitHub，用 git bundle 传代码）：workers 0、batch 4；自动训练队列 `vision/scripts/train_queue.py`。连接细节见 `docs/环境搭建.md` 第 5 节；IP、账户、指纹不入库。
 - MaixCAM 上已装：calib_points（含 LIFT CAL）、chess_snap、pick_place、repeat_test，以及原有的 super_remote、servo_remote。
 - 11-29 第一次重复测试时 MaixCAM“死机”是用户手动断电，已结案；接线图 v2 的独立 5V 仍建议做。
