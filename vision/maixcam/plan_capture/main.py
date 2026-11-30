@@ -90,6 +90,13 @@ class Ui:
         self.text(img, r[0] + 12, r[1] + r[3] // 2 - 14, label, color, 1.2)
 
 
+def valid_wb(g):
+    try:
+        return bool(g) and len(g) >= 3 and all(0.05 < float(v) < 20 for v in g)
+    except Exception:
+        return False
+
+
 class Cam:
     def __init__(self):
         self.cam = camera.Camera(CAM_W, CAM_H)
@@ -100,7 +107,7 @@ class Cam:
         self.cam.exposure(int(lock["exposure"]))
         self.cam.gain(int(lock["gain"]))
         self.wb_locked = False
-        if lock.get("wb_gain"):
+        if valid_wb(lock.get("wb_gain")):
             self.cam.set_wb_gain([float(v) for v in lock["wb_gain"]])
             self.wb_locked = True
         for _ in range(10):
@@ -129,6 +136,12 @@ class Cam:
             self.cam.read()
         gains = self.wb()
         lock = read_json(LOCK, None) or dict(DEFAULT_LOCK)
+        if not valid_wb(gains):
+            # Some firmware reports [0,0,0,0] while auto white balance runs; locking that turns the picture green.
+            # Keep auto white balance instead and remember not to retry this session.
+            log("wb read invalid, keep auto", gains)
+            self.wb_locked = True
+            return
         if gains:
             self.cam.set_wb_gain(gains)
             lock["wb_gain"] = gains
