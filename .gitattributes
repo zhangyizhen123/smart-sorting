@@ -15,3 +15,7 @@ vision/scripts/*.py text eol=lf
 
 # Preserve the accepted release bundle's exact bytes, including mixed line endings.
 models/trained/stl_shape_joint_v4/** -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+
+# Compiled board models: keep exact bytes.
+deploy/maixcam2/**/*.axmodel binary
+deploy/maixcam2/**/*.mud -text
