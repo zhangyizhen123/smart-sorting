@@ -966,6 +966,18 @@ static void StopAll(void)
 #endif
 }
 
+/* 解除刹车：StopAll 发的 0xFC 会让驱动器停在"刹车"状态，不发 0xFB 之后的运动指令都不执行，
+ * 但本机记账照常累加（2026-11-30 标定时"按了移动键电机没转、坐标却变了"）。
+ * 断联停机后收到第一条指令时调用，和 EN 发的是同一组指令。 */
+static void ReleaseBrakes(void)
+{
+    Pd42_NoData(USART2, ADDR_X,  0xFBu);
+    Pd42_NoData(USART3, ADDR_Y,  0xFBu);
+#if (TURNTABLE_PULSE == 0)
+    Pd42_NoData(USART2, ADDR_TT, 0xFBu);
+#endif
+}
+
 /* 按"驱动器计数"走 XY, 指定速度/加减速, 阻塞到走完(等待时间含加减速斜坡) */
 static void XY_MoveCntS(int32_t cx, int32_t cy, uint32_t rpm, uint8_t accel)
 {
@@ -1285,11 +1297,7 @@ static void Handle(char *line)
     /* EN: 重新清状态 + 使能三台驱动器(异常/掉使能后不用断电, 相机上点 ENABLE 即可) */
     if ((strcmp(line, "EN") == 0) || (strcmp(line, "en") == 0))
     {
-        Pd42_NoData(USART2, ADDR_X,  0xFBu);
-        Pd42_NoData(USART3, ADDR_Y,  0xFBu);
-#if (TURNTABLE_PULSE == 0)
-        Pd42_NoData(USART2, ADDR_TT, 0xFBu);
-#endif
+        ReleaseBrakes();
         s_estop = 0u;
         Reply("OK\n");
         return;
@@ -1731,6 +1739,10 @@ int main(void)
                     }
                     else if (f1_gate_line(&gate, line, s_ms) == F1_LINE_HANDLE)
                     {
+                        if ((s_link_lost != 0u) && (s_estop == 0u))
+                        {
+                            ReleaseBrakes();   /* 断联停机发过 0xFC，恢复时必须解除 */
+                        }
                         Handle(line);
                         last_cmd = s_ms;
                         s_link_lost = 0u;

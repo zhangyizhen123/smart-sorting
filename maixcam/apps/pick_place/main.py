@@ -62,7 +62,8 @@ def now_ms():
 def log(*a):
     try:
         with open(LOG, "a", encoding="utf-8") as f:
-            f.write(" ".join(str(x) for x in a) + "\n")
+            # 每行带毫秒时间戳：11-30 排查「坐标变了电机没转」时日志看不出断联间隔
+            f.write("%d " % now_ms() + " ".join(str(x) for x in a) + "\n")
     except Exception:
         pass
 

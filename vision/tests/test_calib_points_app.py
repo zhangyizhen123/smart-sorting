@@ -248,7 +248,7 @@ class AppSmokeTest(unittest.TestCase):
         touches += [button(1, 0)]            # 步长 2 mm -> 10 mm
         touches += [button(0, 1)] * 19 + [button(0, 3)] * 8
         touches += [button(2, 1)] * 2        # 设停靠点（连按两下确认）
-        touches += [button(1, 2)] * 10       # 升 + x10 -> 1600 us
+        touches += [button(1, 2)]            # 短按 升 -> 一次升到顶 1700 us
         touches += [button(3, 0)] * 2        # 记录安全高度
         self.targets = [(x, y) for y in (-40, 20, 80) for x in (20, 95, 170)]
         w.dots = [mm_to_px(x, y) for x, y in self.targets]
@@ -257,12 +257,12 @@ class AppSmokeTest(unittest.TestCase):
             script.append(("goto", tx, ty))
             if not script[:-1]:
                 script += [("tap", button(2, 0))]                  # 第一个点先在高位按记录点 -> 被拒（要先降下去）
-            script += [("tap", button(1, 1))] * 30                 # 降 - x30 -> 1300 us（指尖碰圆点）
+            script += [("tap", button(1, 1))]                      # 短按 降 -> 一次降到底 1300 us（指尖碰圆点）
             script += [("tap", button(2, 0))]                      # 记录点
             px, py = mm_to_px(tx, ty)
             script += [("tap", (int(px) + 4, int(py) - 3)), ("tap", strip(0))]  # 点选 + 确认
         script += [("goto", 150, 85), ("tap", button(2, 2)), ("tap", button(2, 2))]  # 记录投放孔
-        script += [("tap", button(1, 1))] * 15                       # 降 - x15 -> 1450 us
+        script += [("tap", button(1, 1)), ("hold", button(1, 2), 60)]  # 降到底，再按住 升 微调
         script += [("tap", button(2, 3))] * 2                        # 记录抓取高度
         script += [("tap", button(3, 2))]                            # 测试
         qx, qy = mm_to_px(60, 50)
@@ -274,7 +274,7 @@ class AppSmokeTest(unittest.TestCase):
         data = json.loads(Path(self.app.DATA_PATH).read_text(encoding="utf-8"))
         self.assertEqual(data["park_x10"], 1900)
         self.assertEqual(data["park_y10"], 800)
-        self.assertEqual(data["lift_safe_us"], 1600)
+        self.assertEqual(data["lift_safe_us"], 1700)
         self.assertEqual(len(data["points"]), 9)
         self.assertTrue(all(p["refined"] for p in data["points"]))
         self.assertTrue(all(p["lift_us"] == 1300 for p in data["points"]))
@@ -287,7 +287,11 @@ class AppSmokeTest(unittest.TestCase):
         self.assertTrue(all(s == "GX,1900,800" for s in gx))
         self.assertEqual(w.sent[:3], ["EN", "MD", "LM1"])
         self.assertEqual((data["drop_x10"], data["drop_y10"]), (1500, 850))
-        self.assertEqual(data["lift_pick_us"], 1450)
+        pick = data["lift_pick_us"]
+        self.assertTrue(1300 < pick <= 1700 - 50 and (pick - 1300) % 10 == 0, pick)
+        # one tap = one SP2 straight to the end of travel (no 10 us staircase)
+        lifts = [c for c in w.sent if c.startswith("SP2,")]
+        self.assertEqual(lifts[:2], ["SP2,1700", "SP2,1300"])
         # test move: safe height first, then GX to the tapped point (~60, 50 mm), then lower
         test_gx = [s for s in gx_all if s != "GX,1900,800"]
         self.assertEqual(len(test_gx), 1)
@@ -295,8 +299,8 @@ class AppSmokeTest(unittest.TestCase):
         self.assertLess(abs(int(tx) - 600), 10)
         self.assertLess(abs(int(ty) - 500), 10)
         i = w.sent.index(test_gx[0])
-        self.assertIn("SP2,1600", w.sent[i - 3:i])
-        self.assertIn("SP2,1450", w.sent[i + 1:i + 4])
+        self.assertIn("SP2,1700", w.sent[i - 3:i])
+        self.assertIn("SP2,%d" % pick, w.sent[i + 1:i + 4])
 
     def test_hold_steps_with_exact_jogs_never_jg(self):
         w = self.world
@@ -317,7 +321,7 @@ class AppSmokeTest(unittest.TestCase):
         lifts = [int(c.split(",")[1]) for c in sent if c.startswith("SP2,")]
         self.assertGreater(len(lifts), 3)            # 按住升降连续调
         self.assertEqual(lifts, sorted(lifts))
-        self.assertLessEqual(max(lifts), 1700)
+        self.assertLess(max(lifts), 1700)            # 按住是微调，松手不再一次升到顶
         self.assertEqual(sent[-1], "SP1,0")          # 退出时停旋转
 
     def test_hold_stops_when_link_is_lost(self):
@@ -340,13 +344,13 @@ class AppSmokeTest(unittest.TestCase):
     def test_record_buttons_need_double_tap_and_sane_heights(self):
         w = self.world
         self.script = [("tap", button(2, 2)),                       # DROP once -> not saved
-                       ("tap", button(1, 1)), ("tap", button(1, 1)),
-                       ("tap", button(2, 3)), ("tap", button(2, 3)),  # PICK at 1480
-                       ("tap", button(3, 0)), ("tap", button(3, 0))]  # SAFE at 1480 -> refused
+                       ("tap", button(1, 1)),                       # 短按 降 -> 1300
+                       ("tap", button(2, 3)), ("tap", button(2, 3)),  # PICK at 1300
+                       ("tap", button(3, 0)), ("tap", button(3, 0))]  # SAFE at 1300 -> refused
         self._run_script()
         data = json.loads(Path(self.app.DATA_PATH).read_text(encoding="utf-8"))
         self.assertIsNone(data["drop_x10"])
-        self.assertEqual(data["lift_pick_us"], 1480)
+        self.assertEqual(data["lift_pick_us"], 1300)
         self.assertIsNone(data["lift_safe_us"])
         self.assertIn("SAFE must be", Path(self.app.LOG).read_text(encoding="utf-8"))
 

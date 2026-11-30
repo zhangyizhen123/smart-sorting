@@ -11,6 +11,13 @@ so calibration steps can wait for DONE before taking a photo.
 
 import threading
 
+# 板上原固件（以及 20261129b 及以前的加固版）在 MD 模式 3 s 没收到指令时给驱动器发刹车 0xFC，
+# 恢复通信后却不发 0xFB 解除：之后的 JX/JY/GX 驱动器不执行，STM32 照样记账、照样回 DONE，
+# 屏幕上的坐标在变、电机不动（2026-11-30 标定时实际发生）。EN 会发 0xFB。
+# 所以只要距上次发送超过 IDLE_REWAKE_MS，下一条运动指令之前先补发 EN。
+IDLE_REWAKE_MS = 2500
+MOTION_PREFIXES = ("GX", "GH", "JX", "JY", "JGX", "JGY", "TS", "RT")
+
 
 class LinkError(Exception):
     pass
@@ -30,6 +37,8 @@ class Stm32Link:
         self.sv = None             # (us1, us2, us3) from the last SV line
         self.stop = False
         self.log = None
+        self.last_tx = None        # clock_ms() of the last line written
+        self.stopped = False       # we sent ST (latched e-stop): never auto-EN past it
         if start_thread:
             self.thread = threading.Thread(target=self._rx, daemon=True)
             self.thread.start()
@@ -88,6 +97,25 @@ class Stm32Link:
             self.log("tx", s)
         with self.lock:
             self.dev.write((s + "\n").encode())
+        self.last_tx = self.clock_ms()
+        if s == "ST":
+            self.stopped = True
+        elif s == "EN":
+            self.stopped = False
+
+    def idle_ms(self):
+        return None if self.last_tx is None else self.clock_ms() - self.last_tx
+
+    def _rewake_if_idle(self, s):
+        """Send EN before a motion command if the STM32 may have braked the drives."""
+        if self.stopped or not s.upper().startswith(MOTION_PREFIXES):
+            return
+        idle = self.idle_ms()
+        if idle is None or idle <= IDLE_REWAKE_MS:   # 新连接：各 app 启动时自己先发 EN
+            return
+        if self.log:
+            self.log("link idle %s ms before %s: EN to release drive brakes" % (idle, s))
+        self.command("EN", timeout_ms=1000)
 
     def poll(self):
         """Return and clear all lines received so far (non-blocking)."""
@@ -106,6 +134,7 @@ class Stm32Link:
         (e.g. "POS," for PS).  Raises LinkError on ERR or timeout.  Unrelated
         lines (heartbeat READY, stale POS) are tracked but skipped.
         """
+        self._rewake_if_idle(s)
         self.poll()  # discard anything that arrived before this command
         self.write(s)
         t0 = self.clock_ms()

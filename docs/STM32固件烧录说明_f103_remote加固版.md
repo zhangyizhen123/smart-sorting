@@ -1,17 +1,19 @@
-# STM32 固件烧录说明（f103_remote 加固版，2026-11-29）
+# STM32 固件烧录说明（f103_remote 加固版，2026-11-29，11-30 更新）
 
-要烧的文件：`firmware/f103_remote/release/f103_remote_hardened_20261129b.hex`（同目录 `.bin` 内容相同，起始地址 0x08000000；SHA256 见 `SHA256SUMS.txt`）。
+要烧的文件：`firmware/f103_remote/release/f103_remote_hardened_20261130.hex`（同目录 `.bin` 内容相同，起始地址 0x08000000；SHA256 见 `SHA256SUMS.txt`）。
 回退用的原固件：`stm32_snapshot/f103_remote/f103_remote.hex`。
 
-`20261129b` 在 `20261129` 的基础上加了第 5 条「未对零锁定」（2026-11-29 撞墙事故后加，见 `docs/实机事故记录.md`）；没加锁的 `20261129` 版留作对照，不要再烧。
+`20261129b` 在 `20261129` 的基础上加了第 5 条「未对零锁定」（2026-11-29 撞墙事故后加，见 `docs/实机事故记录.md`）；`20261130` 再加第 6 条「断联恢复时解除驱动器刹车」（11-30 标定时「按了移动键电机没转、坐标却变了」）。`20261129`、`20261129b` 留作对照，不要再烧。
 
-指令格式没有变，MaixCAM 上的 app 不用改（标定和抓取 app 已能识别第 5 条的新回包并提示对零）。改动有五处：
+指令格式没有变，MaixCAM 上的 app 不用改（标定和抓取 app 已能识别第 5 条的新回包并提示对零）。改动有六处：
 
 1. 上电后串口不再发 READY，一直保持静默，收到第一条合法指令（例如心跳 `?`）才开始回包。3 秒内没有合法指令就重新静默。这样 STM32 先上电、MaixCAM 后上电也不会打断 U-Boot，算是 bootdelay 修法之外的第二道保险。
 2. `GX`、`GH`、`JX`、`JY` 等待到位的时间算上了加减速，`DONE` 会比原来晚一些才回。例如走 50 mm，原来等 0.93 s，现在等 1.39 s。
 3. 按住连续点动（`JGX±`、`JGY±`）改成每段 5 mm 分段走，位置按实际发出的步数累加，不再用"时间 × 速度"估算。松手（`JGS`）后不刹车，当前这段走完就停，所以松手后最多再走 5 mm。实际速度约 11 mm/s，比原来慢。
 4. MD 模式 3 秒收不到指令就停机，这条保留。
 5. **未对零锁定**：上电或复位后，在收到 `ZH` 之前，`GX` 和 `GH` 一律回 `ERR,NOZERO`、不发起运动；点动（`JX`/`JY`/`JG*`）照常可用，用来把夹爪移到零点标记。新增 `ZQ` 查询，回 `ZQ,0`（未对零）或 `ZQ,1`（已对零）。原因：没有限位开关，复位后记账的 (0,0) 只是复位那一刻夹爪恰好所在的位置，直接走坐标可能撞墙。
+
+6. **断联恢复时解除刹车**：第 4 条的停机会给三台驱动器发刹车（0xFC），原固件恢复通信后只清自己的标志、不给驱动器解除刹车，之后的 `JX`/`JY`/`GX` 驱动器都不执行，STM32 却照样记账、照样回 `DONE`，屏幕上的坐标在变而电机不动。现在断联后收到的第一条合法指令会先给驱动器发解除（0xFB，和 `EN` 相同），再处理这条指令。没烧新固件之前，MaixCAM 上的 app 用补发 `EN` 的方式绕开（`stm32_link.py`）。
 
 另外修了 `PK,1067` 永远回 `ERR` 的问题，并新增 `WK,千分比` 和 `WK?`，用来现场调整加减速等待时间（第 4 步会用到）。
 
@@ -34,7 +36,7 @@
 
 ## 3. 烧录
 
-- **方式 A**：左侧点 "Erasing & Programming"。File path 选 `f103_remote_hardened_20261129b.hex`，勾上 "Verify programming" 和 "Run after programming"，点 Start Programming。看到 "File download complete" 和 "Verification OK" 就成功了。
+- **方式 A**：左侧点 "Erasing & Programming"。File path 选 `f103_remote_hardened_20261130.hex`，勾上 "Verify programming" 和 "Run after programming"，点 Start Programming。看到 "File download complete" 和 "Verification OK" 就成功了。
 - **方式 B**：在 Keil 工程里用 `firmware/f103_remote/f103_remote_main.c` 替换原来的 main.c，再把同目录的 `f103_logic.c` 加进工程、`f103_logic.h` 放在同一个文件夹。在 Options → C/C++ 里勾选 C99，然后编译、Download。新文件是 UTF-8 编码，Keil 里中文注释会显示乱码，但不影响编译。
 - **方式 C**：FlyMcu 选好串口，波特率 115200，选 hex 文件，勾选"校验"，点"开始编程"。烧完把 BOOT0 跳回 0，按复位，再把 MaixCAM 的线接回去。
 
