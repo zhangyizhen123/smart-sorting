@@ -231,6 +231,16 @@ class AppSmokeTest(unittest.TestCase):
         sys.modules.pop("maix", None)
         self.tmp.cleanup()
 
+    def test_record_guards(self):
+        a = self.app
+        self.assertTrue(a.near_xy((0, 0), 0, 0))            # 11-30：DROP 被误记在 PARK (0,0)
+        self.assertTrue(a.near_xy((50, -60), 0, 0))
+        self.assertFalse(a.near_xy((150, 0), 0, 0))
+        self.assertFalse(a.near_xy((0, 0), None, None))
+        st = {"lift_lo": 1300}
+        self.assertEqual(a.rec_lift_max({"lift_pick_us": None}, st), 1360)
+        self.assertEqual(a.rec_lift_max({"lift_pick_us": 1420}, st), 1450)
+
     def test_full_session(self):
         w = self.world
         touches = []
@@ -245,6 +255,9 @@ class AppSmokeTest(unittest.TestCase):
         script = []
         for (tx, ty) in self.targets:
             script.append(("goto", tx, ty))
+            if not script[:-1]:
+                script += [("tap", button(2, 0))]                  # 第一个点先在高位按记录点 -> 被拒（要先降下去）
+            script += [("tap", button(1, 1))] * 30                 # 降 - x30 -> 1300 us（指尖碰圆点）
             script += [("tap", button(2, 0))]                      # 记录点
             px, py = mm_to_px(tx, ty)
             script += [("tap", (int(px) + 4, int(py) - 3)), ("tap", strip(0))]  # 点选 + 确认
@@ -264,6 +277,9 @@ class AppSmokeTest(unittest.TestCase):
         self.assertEqual(data["lift_safe_us"], 1600)
         self.assertEqual(len(data["points"]), 9)
         self.assertTrue(all(p["refined"] for p in data["points"]))
+        self.assertTrue(all(p["lift_us"] == 1300 for p in data["points"]))
+        self.assertIn("lower the fingertip onto the dot first",
+                      Path(self.app.LOG).read_text(encoding="utf-8"))
         self.assertLess(data["fit"]["loo_max_mm"], 0.5)
         # every photo was taken with the gripper at park and lift at safe height
         gx_all = [s for s in w.sent if s.startswith("GX,")]

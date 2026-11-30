@@ -9,7 +9,7 @@
     1. 点动到画面外的空位 -> 「设停靠点」（拍照时夹爪停在这里，不挡画面）
     2. 升降调到不会碰物块的高度 -> 「记录安全高度」
     3. 托盘上贴 6~9 个深色圆点（分散到托盘四角和中间）。对每个点:
-         点动到圆点正上方 -> 降到夹爪尖刚碰到圆点 -> 「记录点」
+         点动到圆点正上方 -> 降到夹爪尖刚碰到圆点（升降没降下去时「记录点」会被拒）-> 「记录点」
          app 自动: 抬到安全高度 -> 回停靠点 -> 拍照 -> 你在照片上点圆点 -> 确认
     4. 点满 6 个以上，右侧显示留一法误差（mm），建议做满 9 个（3x3 铺满托盘）。误差大的点用「撤销末点」重做
     5. 点动到投放孔正上方 ->「记录投放孔」；降到刚好夹住托盘上的物块 ->「记录抓取高度」
@@ -118,6 +118,21 @@ def save_data(d):
         os.sync()
     except Exception:
         pass
+
+
+REC_LIFT_SLACK_US = 30      # 记录点时升降最多比 PICK（或升降下限）高这么多
+NEAR_XY_10 = 100            # PARK 与 DROP 至少相距 10 mm
+
+
+def rec_lift_max(d, st):
+    """记录标定点时允许的最高升降脉宽：要降到指尖碰到圆点，避免高处目测的视差。"""
+    if d.get("lift_pick_us") is not None:
+        return d["lift_pick_us"] + REC_LIFT_SLACK_US
+    return st["lift_lo"] + 2 * REC_LIFT_SLACK_US
+
+
+def near_xy(p, x10, y10):
+    return x10 is not None and y10 is not None and abs(p[0] - x10) < NEAR_XY_10 and abs(p[1] - y10) < NEAR_XY_10
 
 
 def refit(d):
@@ -344,6 +359,8 @@ def main():
                         pass
                     elif name == "PARK":
                         p = link.query_pos()
+                        if near_xy(p, d.get("drop_x10"), d.get("drop_y10")):
+                            raise LinkError("PARK is on top of DROP - move away from the hole first")
                         d["park_x10"], d["park_y10"] = p[0], p[1]
                         save_data(d)
                         hint("PARK = (%.1f, %.1f) mm" % (p[0] / 10.0, p[1] / 10.0))
@@ -361,6 +378,8 @@ def main():
                         hint("PICK height = %d us" % st["lift"])
                     elif name == "DROP":
                         p = link.query_pos()
+                        if near_xy(p, d.get("park_x10"), d.get("park_y10")):
+                            raise LinkError("DROP is on top of PARK - jog over the drop hole first")
                         d["drop_x10"], d["drop_y10"] = p[0], p[1]
                         save_data(d)
                         hint("DROP = (%.1f, %.1f) mm" % (p[0] / 10.0, p[1] / 10.0))
@@ -382,6 +401,11 @@ def main():
                     elif name == "REC":
                         if d["park_x10"] is None:
                             raise LinkError("set PARK first")
+                        low = rec_lift_max(d, st)
+                        if st["lift"] is not None and st["lift"] > low:
+                            # 11-30：2~9 号点在 1700（指尖离托盘约 5 cm）对准，目测视差让留一误差到 8 mm
+                            raise LinkError("lower the fingertip onto the dot first (lift %d > %d us)"
+                                            % (st["lift"], low))
                         p = link.query_pos()
                         st["pending"] = {"machine_x10": p[0], "machine_y10": p[1],
                                          "lift_us": st["lift"]}
