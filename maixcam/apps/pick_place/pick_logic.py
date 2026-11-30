@@ -4,11 +4,14 @@
 - limits_for: soft-limit window (SL) that covers park / drop / calibration points
 - detect_blobs: background-difference object detection on small RGB frames
 - pick_plan: the step list for one pick -> drop cycle
+- pick_lift_us: grip height by block size, using the lift calibration (LIFT CAL page)
 """
 
 import json
+import math
 
 import calib_math as cm
+import lift_math as lm
 
 # 固件默认软限位（0.1 mm），见 AGENTS.md 硬件要点
 DEFAULT_LIMITS = (0, 1930, -500, 900)
@@ -160,6 +163,55 @@ def nearest_blob(blobs, x, y, radius):
         if d <= bd:
             best, bd = b, d
     return best
+
+
+# ---------------------------------------------------------------- lift by block size
+SIZE_CLASSES_MM = (10, 20, 30, 40)   # 25 / 50 / 75 / 100 % 四档（AGENTS.md 物块尺寸表）
+GRIP_FRACTION = 0.4                  # 指尖下到物块高度的 40%（球、圆锥都在下半部夹）
+GRIP_MIN_MM = 3.0                    # 指尖离托盘至少 3 mm，不刮托盘
+GRIP_MAX_MM = 16.0
+
+
+def footprint_mm(calib, blob):
+    """检测框面积换算成托盘平面上的等效直径（mm）。斜视会把侧面也算进来，偏大。"""
+    m = calib["fit"]["matrix"]
+    cx, cy = blob["cx"], blob["cy"]
+    p0 = cm.project(m, (cx, cy))
+    px = cm.project(m, (cx + 10.0, cy))
+    py = cm.project(m, (cx, cy + 10.0))
+    ax, ay = (px[0] - p0[0]) / 10.0, (px[1] - p0[1]) / 10.0
+    bx, by = (py[0] - p0[0]) / 10.0, (py[1] - p0[1]) / 10.0
+    area_mm2 = blob["area"] * abs(ax * by - ay * bx)
+    return 2.0 * math.sqrt(area_mm2 / math.pi)
+
+
+def size_class_mm(d_mm):
+    """最接近的尺寸档（按比例比较，10 和 20 之间以 14 mm 为界）。"""
+    return min(SIZE_CLASSES_MM, key=lambda s: abs(math.log(max(d_mm, 1.0) / s)))
+
+
+def grip_height_mm(size_mm):
+    return max(GRIP_MIN_MM, min(GRIP_MAX_MM, GRIP_FRACTION * size_mm))
+
+
+def pick_lift_us(calib, blob=None):
+    """抓取时升降下到的脉宽，返回 (us, info)。
+
+    升降已标定（machine_calib.json 的 lift.ok）且有检测框时：按物块尺寸档求指尖目标高度，
+    在标定出的安全脉宽范围内反查脉宽。否则用标定 app 记录的固定 PICK 高度。
+    """
+    lift = calib.get("lift") or {}
+    fixed = calib["lift_pick_us"]
+    if blob is None or not lift.get("ok") or not (calib.get("fit") or {}).get("matrix"):
+        return fixed, {"mode": "fixed"}
+    d = footprint_mm(calib, blob)
+    size = size_class_mm(d)
+    target = grip_height_mm(size)
+    best = lm.us_for_height(lift, target, int(lift["us_safe_min"]), int(lift["us_safe_max"]))
+    if best is None:
+        return fixed, {"mode": "fixed", "why": "no pulse reaches %.1f mm" % target}
+    return int(best[0]), {"mode": "size", "footprint_mm": round(d, 1), "size_mm": size,
+                          "target_mm": round(target, 1), "tip_mm": round(best[1], 1)}
 
 
 # ---------------------------------------------------------------- motion plan

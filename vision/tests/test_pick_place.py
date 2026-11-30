@@ -3,6 +3,7 @@
 import filecmp
 import importlib
 import json
+import math
 import sys
 import tempfile
 import time as _time
@@ -39,7 +40,7 @@ def render(blocks, w, h):
 class LogicTest(unittest.TestCase):
     def setUp(self):
         sys.path.insert(0, str(APP_DIR))
-        for m in ("pick_logic", "calib_math"):
+        for m in ("pick_logic", "calib_math", "lift_math"):
             sys.modules.pop(m, None)
         self.pl = importlib.import_module("pick_logic")
 
@@ -47,7 +48,7 @@ class LogicTest(unittest.TestCase):
         sys.path.remove(str(APP_DIR))
 
     def test_shared_modules_match_calib_points(self):
-        for name in ("calib_math.py", "stm32_link.py"):
+        for name in ("calib_math.py", "stm32_link.py", "lift_math.py"):
             self.assertTrue(filecmp.cmp(APP_DIR / name, ROOT / "maixcam/apps/calib_points" / name, shallow=False),
                             name + " drifted from calib_points copy")
 
@@ -107,6 +108,66 @@ class LogicTest(unittest.TestCase):
         self.assertEqual(kinds.count("grip"), 3)
 
 
+def lift_calib(lm):
+    """升降标定（与 LIFT CAL 页写入的格式相同），真实参数 z0=126 mm, beta0=22 deg, k=0.1 deg/us。"""
+    pts = [(u, round(lm.model((126.0, 22.0, 0.1), u), 1)) for u in (1360, 1440, 1520, 1600, 1680)]
+    return lm.summarise(pts)
+
+
+class LiftBySizeTest(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(APP_DIR))
+        for m in ("pick_logic", "calib_math", "lift_math"):
+            sys.modules.pop(m, None)
+        self.pl = importlib.import_module("pick_logic")
+        self.lm = importlib.import_module("lift_math")
+        cm = importlib.import_module("calib_math")
+        mm = [(x, y) for y in (-40, 20, 80) for x in (20, 95, 170)]
+        self.calib = {"fit": cm.summarise([mm_to_px(x, y) for x, y in mm], mm), "lift_pick_us": 1400}
+
+    def tearDown(self):
+        sys.path.remove(str(APP_DIR))
+
+    def blob(self, mx, my, d_mm):
+        """在 (mx, my) 处、托盘平面直径 d_mm 的圆形物块对应的检测框面积。"""
+        px, py = mm_to_px(mx, my)
+        qx, qy = mm_to_px(mx + 1, my)
+        rx, ry = mm_to_px(mx, my + 1)
+        px_per_mm2 = abs((qx - px) * (ry - py) - (qy - py) * (rx - px))
+        return {"cx": px, "cy": py, "area": math.pi * (d_mm / 2) ** 2 * px_per_mm2}
+
+    def test_footprint_and_size_class(self):
+        for d in (10, 20, 30, 40):
+            f = self.pl.footprint_mm(self.calib, self.blob(95, 20, d))
+            self.assertAlmostEqual(f, d, delta=0.5)
+            self.assertEqual(self.pl.size_class_mm(f), d)
+        self.assertEqual(self.pl.size_class_mm(13.5), 10)
+        self.assertEqual(self.pl.size_class_mm(15), 20)
+        self.assertEqual(self.pl.size_class_mm(80), 40)
+
+    def test_without_lift_calibration_uses_fixed_pick_height(self):
+        us, info = self.pl.pick_lift_us(self.calib, self.blob(95, 20, 30))
+        self.assertEqual((us, info["mode"]), (1400, "fixed"))
+        self.calib["lift"] = dict(lift_calib(self.lm), ok=False)
+        self.assertEqual(self.pl.pick_lift_us(self.calib, self.blob(95, 20, 30))[0], 1400)
+        self.calib["lift"]["ok"] = True
+        self.assertEqual(self.pl.pick_lift_us(self.calib, None)[0], 1400)   # 点空白处：没有检测框
+
+    def test_grip_height_follows_block_size_within_safe_range(self):
+        self.calib["lift"] = lift = lift_calib(self.lm)
+        self.assertTrue(lift["ok"])
+        prev = None
+        for d, want in ((10, 4.0), (20, 8.0), (30, 12.0), (40, 16.0)):
+            us, info = self.pl.pick_lift_us(self.calib, self.blob(95, 20, d))
+            self.assertEqual(info["size_mm"], d)
+            self.assertTrue(lift["us_safe_min"] <= us <= lift["us_safe_max"])
+            tip = self.lm.model((126.0, 22.0, 0.1), us)
+            self.assertAlmostEqual(tip, want, delta=0.6)            # 指尖真的到了目标高度
+            if prev is not None:
+                self.assertGreater(tip, prev)
+            prev = tip
+
+
 class World:
     def __init__(self):
         self.x10, self.y10 = 0, 0
@@ -119,6 +180,7 @@ class World:
         self.exit = False
         self.safe = 1600
         self.lim = (0, 1930, -500, 900)
+        self.zq = "ZQ,1"          # 新固件已对零；"ZQ,0" 未对零；None = 旧固件（ZQ 回 ERR）
 
     def handle(self, line):
         self.sent.append(line)
@@ -128,6 +190,8 @@ class World:
         elif line.startswith("SL,"):
             self.lim = tuple(int(v) for v in line[3:].split(","))
             r = "OK"
+        elif line == "ZQ" and self.zq:
+            r = self.zq
         elif line == "PS":
             r = "POS,%d,%d,%d" % (self.x10, self.y10, self.slot)
         elif line == "SQ":
@@ -315,6 +379,20 @@ class AppSmokeTest(unittest.TestCase):
             b = [d[0] for d in w.dropped if abs(d[0]["mx"] * 10 - p["machine_x10"]) < 15
                  and abs(d[0]["my"] * 10 - p["machine_y10"]) < 15]
             self.assertEqual(len(b), 1, p)
+
+    def test_not_zeroed_never_moves(self):
+        self.world.zq = "ZQ,0"
+        app = self.run_app([strip(0), strip(3), (300, 200)])
+        self.assertFalse([s for s in self.world.sent if s.startswith("GX")])
+        self.assertIn("NOT ZEROED", Path(app.LOG).read_text(encoding="utf-8"))
+
+    def test_old_firmware_waits_for_zero_confirm_tap(self):
+        self.world.zq = None
+        sent_at_tap = []
+        app = self.run_app([lambda: sent_at_tap.append(list(self.world.sent)), (300, 200)])
+        self.assertFalse([s for s in sent_at_tap[0] if s.startswith("GX")])   # 点屏幕之前不走坐标
+        self.assertIn("GX,1900,850", self.world.sent)                         # 确认后才回停靠点
+        self.assertIn("old STM32 firmware", Path(app.LOG).read_text(encoding="utf-8"))
 
     def test_missing_calib_disables_buttons(self):
         self.calib_path.write_text(json.dumps({"points": []}))
