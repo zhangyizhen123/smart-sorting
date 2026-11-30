@@ -104,6 +104,25 @@ class LinkTests(unittest.TestCase):
         clock.t += 5000
         self.assertFalse(link.alive())
 
+    def test_idle_link_sends_en_before_next_motion(self):
+        # 11-30：固件断联停机给驱动器发了刹车，恢复后不解除 -> 电机不动、记账照加。
+        link, dev, clock = make([("EN", "OK\n"), ("GX", "DONE\n"), ("JX", "DONE\n"),
+                                 ("PS", "POS,0,0,0\n"), ("ST", "OK\n")])
+        link.move_abs(100, 0)                       # fresh link: the app sent EN itself
+        clock.t += 1000
+        link.jog("X", 20)                           # heartbeat-fresh: no EN
+        self.assertEqual(dev.sent, ["GX,100,0", "JX+20"])
+        clock.t += 3000
+        link.query_pos()                            # not a motion command: no EN
+        self.assertEqual(dev.sent[-1], "PS")
+        clock.t += 3000
+        link.jog("X", 20)
+        self.assertEqual(dev.sent[-2:], ["EN", "JX+20"])
+        link.command("ST")
+        clock.t += 5000
+        link.jog("X", 20)                           # never clear our own e-stop
+        self.assertEqual(dev.sent[-2:], ["ST", "JX+20"])
+
 
 if __name__ == "__main__":
     unittest.main()

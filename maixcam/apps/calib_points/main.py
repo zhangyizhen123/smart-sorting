@@ -59,8 +59,8 @@ HOLD_CHUNKS_10 = (20, 20, 20, 50, 50)   # 按住时前几步 2 mm、再 5 mm，�
 HOLD_FAST_10 = 100
 JOG_SETTLE_MS = 120         # 每步 DONE 后再等一会儿: 固件等待时间没算加减速，防止下一步叠在没走完的上一步上
 CONFIRM_MS = 2000           # 记录类按键要在 2 s 内连按两下，防止误触覆盖
-LIFT_HOLD_MS = 350          # 升降按住多久开始连续调
-LIFT_REPEAT_MS = 100        # 连续调时每 100 ms 走一格（10 us）
+LIFT_HOLD_MS = 350          # 升降按住多久开始连续微调；短按（松手早于此）= 一次升到顶 / 降到底
+LIFT_REPEAT_MS = 100        # 连续微调时每 100 ms 走一格（10 us）
 
 _ticks = getattr(time, "ticks_ms", None)
 
@@ -72,7 +72,8 @@ def now_ms():
 def log(*a):
     try:
         with open(LOG, "a", encoding="utf-8") as f:
-            f.write(" ".join(str(x) for x in a) + "\n")
+            # 每行带毫秒时间戳：11-30 排查「坐标变了电机没转」时日志看不出断联间隔
+            f.write("%d " % now_ms() + " ".join(str(x) for x in a) + "\n")
     except Exception:
         pass
 
@@ -308,14 +309,16 @@ def main():
         if cur != prev:
             # 先切换按键状态再发指令: 指令失败(ERR/超时)时不会在下一帧重发
             hold.update({"name": cur, "t0": now, "state": 1 if cur in LIFT_KEYS else 0, "rep": now})
+            if prev in LIFT_KEYS and prev_state == 1:
+                # 11-30 用户要求：短按 LIFT- 一次降到底、LIFT+ 一次升到顶；按住仍是 10 us 微调
+                set_lift(st["lift_hi"] if prev == "LIFT+" else st["lift_lo"])
+                hint("LIFT %d us (hold LIFT+/- to fine-tune)" % st["lift"])
             if prev in DIR_KEYS:
                 if prev_state == 2:
                     link.query_pos()
                 elif prev_state == 0:             # 短按松手 -> 走一步
                     jog_step(prev, STEPS_10[st["step"]])
                     link.query_pos()
-            if cur in LIFT_KEYS:
-                lift_step(cur, wait=False)        # 按下立即走一格
             return
         if cur in DIR_KEYS and hold["state"] in (0, 2) and now - hold["t0"] >= HOLD_MS:
             # 按住 -> 一步接一步走（每步等 DONE），松手后最多再走完当前这一步
@@ -334,7 +337,7 @@ def main():
                     hint("LINK lost - stopped: %s" % e)
                 return
         elif cur in LIFT_KEYS and now - hold["t0"] >= LIFT_HOLD_MS and now - hold["rep"] >= LIFT_REPEAT_MS:
-            hold["rep"] = now
+            hold["state"], hold["rep"] = 4, now  # 按住 -> 微调；松手不再一次到底
             lift_step(cur, wait=False)
 
     while not app.need_exit():

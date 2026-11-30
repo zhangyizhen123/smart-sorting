@@ -293,9 +293,22 @@ int main(void)
         send_line("Starting kernel ...");
         wait_ms(300);
         CHECK(g_tx_n[0] == m);
-        send_line("PS");
-        CHECK(wait_reply(m, "POS,", 200) != 0xFFFFFFFFu);
-        printf("7) re-quiet after reboot: ok\n");
+        CHECK(s_link_lost == 1u);              /* 开机日志不算合法指令，不解除刹车 */
+        {
+            int n2 = g_tx_n[1], n3 = g_tx_n[2];
+            send_line("PS");
+            CHECK(wait_reply(m, "POS,", 200) != 0xFFFFFFFFu);
+            /* 断联停机发过 0xFC；恢复通信的第一条指令必须先给驱动器发 0xFB 解除刹车，
+             * 否则之后的移动驱动器不执行、记账照样累加（2026-11-30） */
+            CHECK(frames(1, n2, ADDR_X).fb_n == 1);
+            CHECK(frames(2, n3, ADDR_Y).fb_n == 1);
+            CHECK(s_link_lost == 0u);
+            n2 = g_tx_n[1];
+            send_line("?");
+            wait_ms(50);
+            CHECK(frames(1, n2, ADDR_X).fb_n == 0);   /* 只在恢复时发一次 */
+        }
+        printf("7) re-quiet after reboot: ok, brakes released on resume\n");
     }
 
     /* ---- 8. 急停打断点动：刹车，位置按时间估算 ---- */
