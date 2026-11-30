@@ -18,3 +18,7 @@ models/trained/stl_shape_joint_v4/** -text whitespace=blank-at-eol,blank-at-eof,
 
 # Flashable firmware images: keep exact bytes (SHA256SUMS.txt).
 firmware/f103_remote/release/** -text
+
+# Compiled board models: keep exact bytes (out/SHA256SUMS).
+models/deploy_maixcam2/out/*.axmodel binary
+models/deploy_maixcam2/out/*.mud -text
