@@ -65,6 +65,10 @@ def stats(rows):
 
 
 if __name__ == "__main__":
+    if "--accept1" in sys.argv:   # 第一次验收：只有 4 形状 × 4 颜色（红、绿、蓝、白），蓝按"天蓝"
+        sys.argv.remove("--accept1")
+        SHAPES[:] = ["圆柱", "正方体", "圆锥", "球"]
+        COLORS[:] = ["白", "天蓝", "红", "绿"]
     ev, tr = plan("eval_s03", 20261129, EVAL), plan("train_s04", 20261130, TRAIN)
     out = sys.argv[1] if len(sys.argv) > 1 else "capture_plan.csv"
     with open(out, "w", newline="", encoding="utf-8-sig") as f:
