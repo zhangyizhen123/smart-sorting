@@ -1,0 +1,272 @@
+{
+  "name": "simreal_ft_lowlr_v1",
+  "purpose": "对照（D-08）：仿真 80 轮起点（SHA256 735096f0…3002）+ 只用 draft_boot_v2 实拍 67 张微调，但学习率降到 0.0003、轮数降到 40，看温和微调能否少丢仿真学到的三棱柱、五棱柱。其余设置与 simreal_ft_final_v1 相同。评估集 s02_unseen30 只作诊断（限制同 simreal_mix_v1）。",
+  "generated_at": "2026-11-14T13:44:13.451425+00:00",
+  "experiment_sha256": "1cca8741c39fd8da62a1783b0f8bbc4c1e9e0a53e5d92d649ccad46ad4c811f2",
+  "training": {
+    "command": [
+      "D:\\sorting\\smart-sorting\\vision\\scripts\\train_seg.py",
+      "--data",
+      "D:\\sorting\\smart-sorting\\dataset\\suites\\draft_boot_v2\\data.yaml",
+      "--model",
+      "D:\\sorting\\smart-sorting\\dataset\\_peek\\init\\sim_v1_final.pt",
+      "--project",
+      "D:\\sorting\\smart-sorting\\runs\\experiments\\simreal_ft_lowlr_v1",
+      "--name",
+      "train",
+      "--epochs",
+      "40",
+      "--imgsz",
+      "640",
+      "--batch",
+      "8",
+      "--device",
+      "0",
+      "--threads",
+      "4",
+      "--workers",
+      "0",
+      "--cache",
+      "none",
+      "--seed",
+      "42",
+      "--lr0",
+      "0.0003",
+      "--patience",
+      "40",
+      "--warmup-epochs",
+      "3.0",
+      "--focused",
+      "--no-amp"
+    ],
+    "started_at": "2026-11-14T13:40:27.668271+00:00",
+    "finished_at": "2026-11-14T13:44:01.181182+00:00",
+    "best_sha256": "4e5feef1fab6d1e9e8829dfb1ced1d9480ade4a7fecdf473f9dc1491afb21d8d",
+    "last_sha256": "5e7201550ff41217f5ce97f939ef1fa18f2c5be6f32a16e3d82da619f69a3091"
+  },
+  "candidates": {
+    "lowlr_best": {
+      "kind": "trained",
+      "path": "train/weights/best.pt",
+      "model_sha256": "4e5feef1fab6d1e9e8829dfb1ced1d9480ade4a7fecdf473f9dc1491afb21d8d",
+      "settings": {
+        "imgsz": 640,
+        "conf": 0.25,
+        "iou": 0.7,
+        "device": 0,
+        "retina_masks": true
+      }
+    }
+  },
+  "suites": {
+    "s02_unseen30": {
+      "dataset": "dataset/_peek/s02_unseen30",
+      "manifest_sha256": "5da7fdf34f34498c944e50706fe22539121c1ded9270ec0da07c1d134013da4f",
+      "rows": 30,
+      "role": "diagnostic"
+    }
+  },
+  "summaries": {
+    "lowlr_best": {
+      "s02_unseen30": {
+        "images": 30,
+        "instances": 313,
+        "strict_instance_score": 0.8821656050955414,
+        "missed_instances": 2,
+        "duplicate_detections": 20,
+        "spurious_detections": 1,
+        "false_positives_per_image": 0.03333333333333333,
+        "whole_scene_accuracy": 0.23333333333333334,
+        "empty_images": 0,
+        "empty_images_with_detections": 0,
+        "empty_image_alarm_rate": null,
+        "boundary_iou_with_unmatched_zero": 0.7440463623709921,
+        "geometry": {
+          "matched_instances": 311,
+          "truth_instances": 313,
+          "unmatched_truth": 2,
+          "matched_mean_mask_iou": 0.9655062299209287,
+          "matched_mean_boundary_iou": 0.7488312264376865,
+          "boundary_iou_with_unmatched_zero": 0.7440463623709921,
+          "matched_mean_center_error_pixels": 0.8893787156108728,
+          "matched_p95_center_error_pixels": 2.1572007903724613,
+          "matched_mean_center_error_normalized": 0.001111723394513591
+        },
+        "per_class": {
+          "cylinder": {
+            "instances": 59,
+            "clean_correct": 57,
+            "clean_instance_accuracy": 0.9661016949152542,
+            "missed": 0
+          },
+          "cube": {
+            "instances": 53,
+            "clean_correct": 51,
+            "clean_instance_accuracy": 0.9622641509433962,
+            "missed": 0
+          },
+          "cuboid": {
+            "instances": 32,
+            "clean_correct": 28,
+            "clean_instance_accuracy": 0.875,
+            "missed": 0
+          },
+          "tri_prism": {
+            "instances": 30,
+            "clean_correct": 21,
+            "clean_instance_accuracy": 0.7,
+            "missed": 0
+          },
+          "pent_prism": {
+            "instances": 29,
+            "clean_correct": 17,
+            "clean_instance_accuracy": 0.5862068965517241,
+            "missed": 0
+          },
+          "hex_prism": {
+            "instances": 27,
+            "clean_correct": 25,
+            "clean_instance_accuracy": 0.9259259259259259,
+            "missed": 0
+          },
+          "cone": {
+            "instances": 29,
+            "clean_correct": 26,
+            "clean_instance_accuracy": 0.896551724137931,
+            "missed": 2
+          },
+          "tetrahedron": {
+            "instances": 30,
+            "clean_correct": 29,
+            "clean_instance_accuracy": 0.9666666666666667,
+            "missed": 0
+          },
+          "sphere": {
+            "instances": 24,
+            "clean_correct": 23,
+            "clean_instance_accuracy": 0.9583333333333334,
+            "missed": 0
+          }
+        },
+        "confusion_rows_true_cols_pred": [
+          [
+            58,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            51,
+            1,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            29,
+            1,
+            0,
+            2,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            3,
+            22,
+            0,
+            0,
+            1,
+            4,
+            0
+          ],
+          [
+            0,
+            0,
+            4,
+            6,
+            18,
+            1,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            2,
+            0,
+            0,
+            25,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            26,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            29,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            23
+          ]
+        ],
+        "scores_by_threshold": {
+          "0.5": {
+            "strict_instance_score": 0.8821656050955414,
+            "missed_instances": 2,
+            "duplicate_detections": 20,
+            "spurious_detections": 1
+          }
+        },
+        "median_inference_seconds": 0.030031800000870135,
+        "groups": {}
+      }
+    }
+  },
+  "comparisons": [],
+  "selection": null,
+  "gates": [],
+  "gates_status": "none",
+  "all_gates_passed": null,
+  "sealed_suites": [],
+  "models_deployed": false
+}

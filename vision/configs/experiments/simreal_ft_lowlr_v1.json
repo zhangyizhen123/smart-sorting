@@ -1,0 +1,43 @@
+{
+  "name": "simreal_ft_lowlr_v1",
+  "purpose": "对照（D-08）：仿真 80 轮起点（SHA256 735096f0…3002）+ 只用 draft_boot_v2 实拍 67 张微调，但学习率降到 0.0003、轮数降到 40，看温和微调能否少丢仿真学到的三棱柱、五棱柱。其余设置与 simreal_ft_final_v1 相同。评估集 s02_unseen30 只作诊断（限制同 simreal_mix_v1）。",
+  "output": "runs/experiments/simreal_ft_lowlr_v1",
+  "seed": 42,
+  "threads": 4,
+  "thresholds": [
+    0.5
+  ],
+  "suites": {
+    "s02_unseen30": {
+      "dataset": "dataset/_peek/s02_unseen30",
+      "role": "diagnostic"
+    }
+  },
+  "train": {
+    "data": "dataset/suites/draft_boot_v2/data.yaml",
+    "manifest": "dataset/suites/draft_boot_v2/manifest.jsonl",
+    "initial_model": "dataset/_peek/init/sim_v1_final.pt",
+    "epochs": 40,
+    "patience": 40,
+    "imgsz": 640,
+    "batch": 8,
+    "device": "0",
+    "threads": 4,
+    "workers": 0,
+    "cache": "none",
+    "lr0": 0.0003,
+    "warmup_epochs": 3.0
+  },
+  "candidates": {
+    "lowlr_best": {
+      "trained": "best",
+      "settings": {
+        "imgsz": 640,
+        "conf": 0.25,
+        "iou": 0.7,
+        "device": 0,
+        "retina_masks": true
+      }
+    }
+  }
+}

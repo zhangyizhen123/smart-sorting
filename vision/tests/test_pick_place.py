@@ -1,0 +1,425 @@
+"""pick_place app: pure logic (pick_logic) and a smoke run against fake maix + fake STM32."""
+
+import filecmp
+import importlib
+import json
+import math
+import sys
+import tempfile
+import time as _time
+import types
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+APP_DIR = ROOT / "maixcam" / "apps" / "pick_place"
+W, H = 640, 480
+BG_RGB = (190, 185, 175)
+# fake world: gantry mm -> pixel
+T = (2.0, 0.2, 140.0, -0.1, 2.0, 80.0, 0.0001, 0.0015, 1.0)
+
+
+def mm_to_px(x, y):
+    w = T[6] * x + T[7] * y + T[8]
+    return ((T[0] * x + T[1] * y + T[2]) / w, (T[3] * x + T[4] * y + T[5]) / w)
+
+
+def render(blocks, w, h):
+    """RGB888 bytes; blocks are dicts with px, py (full-res), r (full-res px), rgb."""
+    s = W / w
+    out = bytearray(BG_RGB * (w * h))
+    for b in blocks:
+        cx, cy, r = b["px"] / s, b["py"] / s, b["r"] / s
+        for y in range(max(0, int(cy - r)), min(h, int(cy + r) + 1)):
+            for x in range(max(0, int(cx - r)), min(w, int(cx + r) + 1)):
+                if (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= r * r:
+                    out[3 * (y * w + x):3 * (y * w + x) + 3] = bytes(b["rgb"])
+    return bytes(out)
+
+
+class LogicTest(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(APP_DIR))
+        for m in ("pick_logic", "calib_math", "lift_math"):
+            sys.modules.pop(m, None)
+        self.pl = importlib.import_module("pick_logic")
+
+    def tearDown(self):
+        sys.path.remove(str(APP_DIR))
+
+    def test_shared_modules_match_calib_points(self):
+        for name in ("calib_math.py", "stm32_link.py", "lift_math.py"):
+            self.assertTrue(filecmp.cmp(APP_DIR / name, ROOT / "maixcam/apps/calib_points" / name, shallow=False),
+                            name + " drifted from calib_points copy")
+
+    def test_detect_blobs_finds_blocks_of_any_colour(self):
+        w, h = 160, 120
+        bg = render([], w, h)
+        blocks = [{"px": 200, "py": 150, "r": 40, "rgb": (220, 30, 30)},
+                  {"px": 450, "py": 300, "r": 16, "rgb": (240, 240, 235)},   # 25% white block
+                  {"px": 500, "py": 100, "r": 24, "rgb": (20, 20, 20)}]
+        blobs = self.pl.detect_blobs(bg, render(blocks, w, h), w, h, scale=4, min_area=8)
+        self.assertEqual(len(blobs), 3)
+        self.assertGreater(blobs[0]["area"], blobs[-1]["area"])
+        for b in blocks:
+            near = self.pl.nearest_blob(blobs, b["px"], b["py"], 6)
+            self.assertIsNotNone(near, b)
+        self.assertEqual(self.pl.color_name(blobs[0]["rgb"]), "red")
+        self.assertEqual(self.pl.color_name((20, 20, 20)), "black")
+        self.assertEqual(self.pl.color_name((40, 90, 220)), "blue")
+
+    def test_detect_ignores_noise_and_small_specks(self):
+        w, h = 160, 120
+        bg = bytearray(render([], w, h))
+        cur = bytearray(bg)
+        for i in range(0, len(cur), 7):
+            cur[i] = min(255, cur[i] + 20)       # sensor noise below threshold
+        cur[3 * (50 * w + 50)] = 0               # 1-pixel speck
+        self.assertEqual(self.pl.detect_blobs(bytes(bg), bytes(cur), w, h, min_area=8), [])
+
+    def test_limits_cover_recorded_positions(self):
+        cal = {"park_x10": 1900, "park_y10": 800, "drop_x10": -150, "drop_y10": 360,
+               "points": [{"machine_x10": 100, "machine_y10": -450}]}
+        lim = self.pl.limits_for(cal)
+        self.assertEqual(lim, (-200, 1950, -500, 900))
+        self.assertTrue(self.pl.in_limits(lim, -150, 360))
+        self.assertFalse(self.pl.in_limits(None, -150, 360))
+        cal["drop_x10"] = 500
+        cal["park_x10"] = 1800
+        self.assertIsNone(self.pl.limits_for(cal))
+
+    def test_pick_plan_travels_high_and_lowers_only_over_target(self):
+        cal = {"lift_safe_us": 1600, "lift_pick_us": 1350, "drop_x10": 50, "drop_y10": 60,
+               "park_x10": 1900, "park_y10": 800}
+        steps = self.pl.pick_plan(cal, (700, 300), 1900, 1300, slot=2)
+        kinds = [s[0] for s in steps]
+        lift = None
+        for s in steps:
+            if s[0] == "lift":
+                lift = s[1]
+            if s[0] in ("move", "turn"):
+                self.assertEqual(lift, 1600, s)    # never moves while lowered
+        self.assertIn(("move", 700, 300), steps)
+        self.assertIn(("turn", 2), steps)
+        i_low = steps.index(("lift", 1350))
+        self.assertEqual(steps[i_low - 1], ("move", 700, 300))
+        self.assertLess(steps.index(("grip", 1300)), steps.index(("move", 50, 60)))
+        self.assertEqual(steps[-1], ("move", 1900, 800))
+        self.assertEqual(kinds.count("grip"), 3)
+
+
+def lift_calib(lm):
+    """升降标定（与 LIFT CAL 页写入的格式相同），真实参数 z0=126 mm, beta0=22 deg, k=0.1 deg/us。"""
+    pts = [(u, round(lm.model((126.0, 22.0, 0.1), u), 1)) for u in (1360, 1440, 1520, 1600, 1680)]
+    return lm.summarise(pts)
+
+
+class LiftBySizeTest(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(APP_DIR))
+        for m in ("pick_logic", "calib_math", "lift_math"):
+            sys.modules.pop(m, None)
+        self.pl = importlib.import_module("pick_logic")
+        self.lm = importlib.import_module("lift_math")
+        cm = importlib.import_module("calib_math")
+        mm = [(x, y) for y in (-40, 20, 80) for x in (20, 95, 170)]
+        self.calib = {"fit": cm.summarise([mm_to_px(x, y) for x, y in mm], mm), "lift_pick_us": 1400}
+
+    def tearDown(self):
+        sys.path.remove(str(APP_DIR))
+
+    def blob(self, mx, my, d_mm):
+        """在 (mx, my) 处、托盘平面直径 d_mm 的圆形物块对应的检测框面积。"""
+        px, py = mm_to_px(mx, my)
+        qx, qy = mm_to_px(mx + 1, my)
+        rx, ry = mm_to_px(mx, my + 1)
+        px_per_mm2 = abs((qx - px) * (ry - py) - (qy - py) * (rx - px))
+        return {"cx": px, "cy": py, "area": math.pi * (d_mm / 2) ** 2 * px_per_mm2}
+
+    def test_footprint_and_size_class(self):
+        for d in (10, 20, 30, 40):
+            f = self.pl.footprint_mm(self.calib, self.blob(95, 20, d))
+            self.assertAlmostEqual(f, d, delta=0.5)
+            self.assertEqual(self.pl.size_class_mm(f), d)
+        self.assertEqual(self.pl.size_class_mm(13.5), 10)
+        self.assertEqual(self.pl.size_class_mm(15), 20)
+        self.assertEqual(self.pl.size_class_mm(80), 40)
+
+    def test_without_lift_calibration_uses_fixed_pick_height(self):
+        us, info = self.pl.pick_lift_us(self.calib, self.blob(95, 20, 30))
+        self.assertEqual((us, info["mode"]), (1400, "fixed"))
+        self.calib["lift"] = dict(lift_calib(self.lm), ok=False)
+        self.assertEqual(self.pl.pick_lift_us(self.calib, self.blob(95, 20, 30))[0], 1400)
+        self.calib["lift"]["ok"] = True
+        self.assertEqual(self.pl.pick_lift_us(self.calib, None)[0], 1400)   # 点空白处：没有检测框
+
+    def test_grip_height_follows_block_size_within_safe_range(self):
+        self.calib["lift"] = lift = lift_calib(self.lm)
+        self.assertTrue(lift["ok"])
+        prev = None
+        for d, want in ((10, 4.0), (20, 8.0), (30, 12.0), (40, 16.0)):
+            us, info = self.pl.pick_lift_us(self.calib, self.blob(95, 20, d))
+            self.assertEqual(info["size_mm"], d)
+            self.assertTrue(lift["us_safe_min"] <= us <= lift["us_safe_max"])
+            tip = self.lm.model((126.0, 22.0, 0.1), us)
+            self.assertAlmostEqual(tip, want, delta=0.6)            # 指尖真的到了目标高度
+            if prev is not None:
+                self.assertGreater(tip, prev)
+            prev = tip
+
+
+class World:
+    def __init__(self):
+        self.x10, self.y10 = 0, 0
+        self.sv = [0, 1500, 1900]
+        self.sent, self.rx = [], b""
+        self.blocks = []          # dicts: mx, my (mm), px, py, r, rgb
+        self.held = None
+        self.dropped = []
+        self.slot = 0
+        self.exit = False
+        self.safe = 1600
+        self.lim = (0, 1930, -500, 900)
+        self.zq = "ZQ,1"          # 新固件已对零；"ZQ,0" 未对零；None = 旧固件（ZQ 回 ERR）
+
+    def handle(self, line):
+        self.sent.append(line)
+        r = "ERR"
+        if line in ("EN", "MD", "LM1", "?"):
+            r = "READY" if line == "?" else "OK"
+        elif line.startswith("SL,"):
+            self.lim = tuple(int(v) for v in line[3:].split(","))
+            r = "OK"
+        elif line == "ZQ" and self.zq:
+            r = self.zq
+        elif line == "PS":
+            r = "POS,%d,%d,%d" % (self.x10, self.y10, self.slot)
+        elif line == "SQ":
+            r = "SV,%d,%d,%d" % tuple(self.sv)
+        elif line.startswith("SP"):
+            ch, us = (int(v) for v in line[2:].split(","))
+            self.sv[ch - 1] = us
+            self.servo_event(ch, us)
+            r = "OK"
+        elif line.startswith("GX,"):
+            x, y = (int(v) for v in line[3:].split(","))
+            xlo, xhi, ylo, yhi = self.lim
+            if xlo <= x <= xhi and ylo <= y <= yhi:
+                assert self.sv[1] >= self.safe, "XY move while lowered: %s" % line
+                self.x10, self.y10 = x, y
+                r = "DONE"
+        elif line.startswith("TS"):
+            self.slot = int(line[2:])
+            r = "DONE"
+        self.rx += (r + "\n").encode()
+
+    def servo_event(self, ch, us):
+        if ch == 3 and us <= 1400 and self.sv[1] < self.safe and self.held is None:
+            for b in self.blocks:
+                if abs(b["mx"] * 10 - self.x10) <= 60 and abs(b["my"] * 10 - self.y10) <= 60:
+                    self.held = b
+                    self.blocks.remove(b)
+                    break
+        if ch == 3 and us >= 1800 and self.held is not None:
+            self.dropped.append((self.held, (self.x10, self.y10), self.slot))
+            self.held = None
+
+
+class FakeImage:
+    def __init__(self, world, w=W, h=H, blocks=None):
+        self.world, self.w, self.h = world, w, h
+        self.blocks = list(world.blocks) if blocks is None else blocks
+
+    def width(self):
+        return self.w
+
+    def height(self):
+        return self.h
+
+    def resize(self, w, h):
+        return FakeImage(self.world, w, h, self.blocks)
+
+    def to_bytes(self):
+        return render(self.blocks, self.w, self.h)
+
+    def save(self, path):
+        Path(path).write_text(json.dumps(self.blocks))
+
+    def __getattr__(self, name):
+        if name.startswith("draw_"):
+            return lambda *a, **k: None
+        raise AttributeError(name)
+
+
+class Clock:
+    t = 0
+
+
+def install_fake_maix(world, script):
+    maix = types.ModuleType("maix")
+
+    class Touch:
+        def __init__(self):
+            self.queue = []
+
+        def read(self):
+            if not self.queue:
+                while script and callable(script[0]):
+                    script.pop(0)()
+                if not script:
+                    world.exit = True
+                    return (0, 0, False)
+                x, y = script.pop(0)
+                self.queue = [(x, y, True), (x, y, False)]
+            return self.queue.pop(0)
+
+    class Uart:
+        def __init__(self, dev, baud):
+            pass
+
+        def write(self, data):
+            for line in data.decode().split("\n"):
+                if line:
+                    world.handle(line)
+
+        def read(self, n):
+            d, world.rx = world.rx[:n], world.rx[n:]
+            return d
+
+    def sleep_ms(ms):
+        Clock.t += ms
+        _time.sleep(0.0002)
+
+    def load(path):
+        return FakeImage(world, blocks=json.loads(Path(path).read_text()))
+
+    maix.app = types.SimpleNamespace(need_exit=lambda: world.exit)
+    maix.display = types.SimpleNamespace(Display=lambda: types.SimpleNamespace(
+        width=lambda: W, height=lambda: H, show=lambda img: None))
+    maix.touchscreen = types.SimpleNamespace(TouchScreen=Touch)
+    maix.camera = types.SimpleNamespace(Camera=lambda w, h: types.SimpleNamespace(read=lambda: FakeImage(world)))
+    maix.uart = types.SimpleNamespace(UART=Uart)
+    maix.pinmap = types.SimpleNamespace(set_pin_function=lambda *a: None)
+    maix.time = types.SimpleNamespace(ticks_ms=lambda: Clock.t, sleep_ms=sleep_ms)
+    colors = {n: n for n in ("COLOR_BLACK", "COLOR_WHITE", "COLOR_GRAY", "COLOR_GREEN",
+                             "COLOR_RED", "COLOR_YELLOW", "COLOR_BLUE")}
+    maix.image = types.SimpleNamespace(load=load, **colors)
+    sys.modules["maix"] = maix
+
+
+def strip(i, n=5):
+    g = 6
+    w = (W - g * (n + 1)) // n
+    return (g + i * (w + g) + w // 2, H - 50 + 22)
+
+
+class AppSmokeTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.world = World()
+        sys.path.insert(0, str(APP_DIR))
+        for m in ("main", "pick_logic", "calib_math", "stm32_link"):
+            sys.modules.pop(m, None)
+        cm = importlib.import_module("calib_math")
+        mm = [(x, y) for y in (-40, 20, 80) for x in (20, 95, 170)]
+        px = [mm_to_px(x, y) for x, y in mm]
+        calib = {"points": [{"machine_x10": x * 10, "machine_y10": y * 10} for x, y in mm],
+                 "park_x10": 1900, "park_y10": 850, "drop_x10": -120, "drop_y10": 300,
+                 "lift_safe_us": 1600, "lift_pick_us": 1350, "fit": cm.summarise(px, mm)}
+        self.calib_path = Path(self.tmp.name) / "machine_calib.json"
+        self.calib_path.write_text(json.dumps(calib))
+
+    def tearDown(self):
+        sys.path.remove(str(APP_DIR))
+        sys.modules.pop("maix", None)
+        self.tmp.cleanup()
+
+    def add_block(self, mx, my, r, rgb):
+        px, py = mm_to_px(mx, my)
+        self.world.blocks.append({"mx": mx, "my": my, "px": px, "py": py, "r": r, "rgb": rgb})
+
+    def run_app(self, script):
+        install_fake_maix(self.world, script)
+        app = importlib.import_module("main")
+        app.CALIB_PATH = str(self.calib_path)
+        app.OUT_DIR = self.tmp.name
+        app.BG_PATH = self.tmp.name + "/bg.jpg"
+        app.PICKS_LOG = self.tmp.name + "/picks.jsonl"
+        app.LOG = self.tmp.name + "/log.txt"
+        app.ABORT_POLL = False      # the fake touch script only feeds the main loop
+        app.main()
+        return app
+
+    def test_tap_pick_then_auto_clears_tray(self):
+        w = self.world
+        script = [strip(0),                                         # BG on the empty tray
+                  lambda: (self.add_block(60, 10, 30, (210, 40, 40)),
+                           self.add_block(140, 60, 18, (40, 80, 200)),
+                           self.add_block(100, -20, 12, (230, 220, 40))),
+                  strip(1)]                                         # SCAN
+        px, py = mm_to_px(60, 10)
+        script += [(int(px) + 9, int(py) - 7)]                      # tap near the red block
+        script += [strip(4), strip(4), strip(4)]                    # SLOT -> 2
+        script += [strip(3)]                                        # AUTO
+        app = self.run_app(script)
+        log = Path(app.LOG).read_text(encoding="utf-8")
+        self.assertEqual(w.blocks, [], log[-2000:])
+        self.assertEqual(len(w.dropped), 3)
+        first, rest = w.dropped[0], w.dropped[1:]
+        self.assertEqual(first[0]["rgb"], (210, 40, 40))
+        self.assertEqual(first[1], (-120, 300))                     # dropped over the hole
+        self.assertTrue(all(d[2] == 2 for d in rest))               # AUTO used SLOT 2
+        self.assertIn("SL,-170,1950,-500,900", w.sent)              # widened for the drop hole
+        self.assertEqual(w.sent[-2:], ["SL,0,1930,-500,900", "LM1"])  # restored on exit
+        picks = [json.loads(l) for l in Path(app.PICKS_LOG).read_text().splitlines()]
+        self.assertEqual(len(picks), 3)
+        self.assertTrue(all(p["removed"] for p in picks), picks)
+        self.assertIn("AUTO done: 2 picked, 0 missed", log)
+        for p in picks:   # target within 1.5 mm of the block centre
+            b = [d[0] for d in w.dropped if abs(d[0]["mx"] * 10 - p["machine_x10"]) < 15
+                 and abs(d[0]["my"] * 10 - p["machine_y10"]) < 15]
+            self.assertEqual(len(b), 1, p)
+
+    def test_not_zeroed_never_moves(self):
+        self.world.zq = "ZQ,0"
+        app = self.run_app([strip(0), strip(3), (300, 200)])
+        self.assertFalse([s for s in self.world.sent if s.startswith("GX")])
+        self.assertIn("NOT ZEROED", Path(app.LOG).read_text(encoding="utf-8"))
+
+    def test_old_firmware_waits_for_zero_confirm_tap(self):
+        self.world.zq = None
+        sent_at_tap = []
+        app = self.run_app([lambda: sent_at_tap.append(list(self.world.sent)), (300, 200)])
+        self.assertFalse([s for s in sent_at_tap[0] if s.startswith("GX")])   # 点屏幕之前不走坐标
+        self.assertIn("GX,1900,850", self.world.sent)                         # 确认后才回停靠点
+        self.assertIn("old STM32 firmware", Path(app.LOG).read_text(encoding="utf-8"))
+
+    def test_stale_calib_with_no_lift_gap_is_rejected(self):
+        d = json.loads(self.calib_path.read_text())
+        d.update(lift_safe_us=1300, lift_pick_us=1300, drop_x10=1900, drop_y10=850)   # 11-29 早上那份的毛病
+        self.calib_path.write_text(json.dumps(d))
+        app = self.run_app([strip(0), strip(3)])
+        self.assertFalse([s for s in self.world.sent if s.startswith(("GX", "SP2", "SP3"))])
+        log = Path(app.LOG).read_text(encoding="utf-8")
+        self.assertIn("SAFE must be", log)
+        self.assertIn("DROP equals PARK", log)
+
+    def test_missing_calib_disables_buttons(self):
+        self.calib_path.write_text(json.dumps({"points": []}))
+        app = self.run_app([strip(0), strip(3)])
+        self.assertFalse([s for s in self.world.sent if s.startswith(("GX", "SP2", "SP3"))])
+        self.assertIn("calib missing", Path(app.LOG).read_text(encoding="utf-8"))
+
+    def test_string_literals_are_ascii(self):
+        import ast
+        tree = ast.parse((APP_DIR / "main.py").read_text(encoding="utf-8"))
+        docs = {id(n.body[0].value) for n in ast.walk(tree)
+                if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and n.body
+                and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)}
+        bad = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+               and id(n) not in docs and not n.value.isascii()]
+        self.assertEqual(bad, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

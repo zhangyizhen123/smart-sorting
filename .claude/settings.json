@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(git log:*)",
+      "Bash(git diff:*)",
+      "Bash(git show:*)",
+      "Bash(git fetch:*)",
+      "Bash(git branch:*)",
+      "Bash(md5sum:*)",
+      "Bash(sha256sum:*)",
+      "Bash(.venv-vision/bin/python -m unittest:*)",
+      "Bash(python -m unittest:*)",
+      "Bash(bash scripts/run_checks.sh:*)",
+      "Bash(python scripts/update_task_tracker.py check:*)",
+      "Bash(ssh maixcam:*)",
+      "Bash(ssh -o BatchMode=yes maixcam:*)",
+      "Bash(scp * maixcam:*)",
+      "Bash(scp -o BatchMode=yes * maixcam:*)",
+      "Bash(scp -o BatchMode=yes maixcam:*)",
+      "Bash(scp -r -o BatchMode=yes maixcam:*)",
+      "PowerShell(git status:*)",
+      "PowerShell(git log:*)",
+      "PowerShell(git diff:*)",
+      "PowerShell(git show:*)",
+      "PowerShell(git fetch:*)",
+      "PowerShell(Get-FileHash:*)",
+      "PowerShell(.\\.venv-vision\\Scripts\\python.exe -m unittest:*)",
+      "PowerShell(.\\.venv-vision\\Scripts\\python.exe scripts/update_task_tracker.py check:*)",
+      "PowerShell(powershell -ExecutionPolicy Bypass -File scripts\\run_checks.ps1:*)",
+      "PowerShell(ssh maixcam:*)",
+      "PowerShell(ssh -o BatchMode=yes maixcam:*)",
+      "PowerShell(scp * maixcam:*)",
+      "PowerShell(scp -o BatchMode=yes * maixcam:*)"
+    ],
+    "deny": [
+      "Read(./keys/**)",
+      "Read(**/api_keys.txt)",
+      "Read(**/.env)",
+      "Read(**/id_rsa*)",
+      "Read(**/id_ed25519*)"
+    ]
+  }
+}

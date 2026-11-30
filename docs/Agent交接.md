@@ -1,5 +1,7 @@
 # 智能分拣项目 Agent 交接
 
+> 2026-11-30：新接手先看 [交接说明](交接说明.md)（当前进度）和 [环境搭建](环境搭建.md)（一键脚本 `scripts/setup_env.ps1`、自检 `scripts/run_checks.ps1`）。本文件是 11-07 的首版交接，下面的进度和测试数已过时，命令仍可用。
+
 更新日期：2026-11-07。面向另一台 Windows x64 电脑上的 Claude / Opus，首轮目标是理解项目、恢复开发环境、验证测试和演示，然后按任务编号继续开发。
 
 ## 接手顺序与依据
@@ -109,6 +111,15 @@ gcc -std=c11 -Wall -Wextra -Werror -pedantic -Ifirmware/stm32 firmware/stm32/sor
 & "$env:TEMP/sorting_stream_test.exe"
 ```
 
+修改板上固件 `firmware/f103_remote/`（f103_remote 加固版）时，另跑纯逻辑测试；整机仿真用 pthread，需要 Linux/WSL：
+
+```bash
+gcc -std=c11 -Wall -Wextra -Werror -pedantic -Ifirmware/f103_remote firmware/f103_remote/f103_logic.c firmware/f103_remote/test_f103_logic.c -o /tmp/f103_logic && /tmp/f103_logic
+gcc -std=gnu11 -O1 -pthread -Wall -Wextra -Wno-sign-compare -Werror -Ifirmware/f103_remote/host_sim -Ifirmware/f103_remote -Dmain=fw_main \
+    firmware/f103_remote/host_sim/sim_f103.c firmware/f103_remote/f103_logic.c -o /tmp/f103_sim && /tmp/f103_sim
+cd firmware/f103_remote && make spl && make   # 交叉编译 hex/bin，需要 arm-none-eabi-gcc
+```
+
 ## 发给 Opus 的第一条消息
 
 在承载 Opus 的开发工具中打开克隆后的项目目录，再发送：
@@ -135,6 +146,12 @@ docs/任务跟踪表.md 和 docs/联合优化模型验收结果.md。
 遵守任务表约定，完成并验证任务后立即更新证据和状态；不要推断
 线下硬件进度。需求有冲突时列出依据，不自行替用户确定规则。
 ```
+
+## 硬件与历史会话
+
+- 协作规则、当前板上 STM32 固件（f103_remote 文本指令）、软限位和物块四档尺寸以根目录 `AGENTS.md` 为准；`CLAUDE.md` 只引用它。
+- 2026-11-07 至 11-29 本机 Claude Code 会话里的决定、被推翻的旧值、实验结论和仍缺的资料，整理在 [历史会话提炼](历史会话提炼.md)。
+- 本机还有未提交的改动（草稿模型代码、混合训练证据、live_demo、任务表等），以及不进仓库的 `stm32_snapshot/`、`maixcam_app_snapshot/`、`maixcam_app_dev/`。新机器接手时这些都不在 Git 检出里。
 
 ## 后续工作与交接验收
 

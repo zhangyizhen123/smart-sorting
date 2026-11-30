@@ -1,0 +1,22 @@
+{
+  "name": "draft_boot_v2_train",
+  "purpose": "草稿模型（标注辅助，不是候选默认模型）：用 pilot_s01_v2 全部 40 张与 train_s02 已人工审核的 27 张（共 67 张，均为 tray_v1；第二轮，草稿 v1 在新审 17 张上类别命中 102/125）在训练机上训练，用来给 train_s02 其余未审核照片重做草稿，减少人工改类别的工作量。效果以重做草稿后人工审核时的类别命中率衡量；评估集只放 12 张演示样例，确认评估环节能跑通，不代表效果。",
+  "output": "runs/experiments/draft_boot_v2_train",
+  "seed": 42,
+  "threads": 4,
+  "thresholds": [0.5],
+  "suites": {
+    "demo_samples": {"dataset": "dataset/stl_demo_samples_suite_v2", "role": "diagnostic"}
+  },
+  "train": {
+    "data": "dataset/suites/draft_boot_v2/data.yaml",
+    "manifest": "dataset/suites/draft_boot_v2/manifest.jsonl",
+    "initial_model": "models/trained/stl_shape_v1/best.pt",
+    "epochs": 120, "patience": 120, "imgsz": 640, "batch": 8, "device": "0",
+    "threads": 4, "workers": 0, "cache": "none", "lr0": 0.001, "warmup_epochs": 3.0
+  },
+  "candidates": {
+    "draft_best": {"trained": "best",
+                   "settings": {"imgsz": 640, "conf": 0.25, "iou": 0.7, "device": 0, "retina_masks": true}}
+  }
+}

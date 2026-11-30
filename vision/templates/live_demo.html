@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>物块实时识别</title>
+<style>
+  :root { --bg:#f5f5f2; --panel:#fff; --text:#1d1d1b; --muted:#6b6b66; --line:#dcdcd6; --ok:#2e7d4f; --warn:#b26a00; --bad:#b3261e; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 "Microsoft YaHei","PingFang SC",system-ui,sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
+  h1 { font-size:18px; margin:0; }
+  .pill { padding:2px 10px; border-radius:999px; font-size:13px; background:#eee; }
+  .pill.streaming { background:#e3f2e8; color:var(--ok); }
+  .pill.connecting { background:#fff3e0; color:var(--warn); }
+  .pill.disconnected { background:#fde8e6; color:var(--bad); }
+  .stats { color:var(--muted); font-size:13px; }
+  main { display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:16px; padding:16px; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } }
+  .view { background:#222; border-radius:8px; overflow:hidden; position:relative; }
+  canvas { display:block; width:100%; height:auto; }
+  .empty { color:#ddd; padding:120px 20px; text-align:center; }
+  aside { display:flex; flex-direction:column; gap:12px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .card h2 { font-size:14px; margin:0 0 8px; color:var(--muted); font-weight:600; }
+  .total { font-size:30px; font-weight:700; }
+  table { width:100%; border-collapse:collapse; }
+  td { padding:3px 0; }
+  td.n { text-align:right; font-weight:700; }
+  .sw { display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:6px; vertical-align:-1px; }
+  .det { display:flex; justify-content:space-between; font-size:14px; padding:2px 0; }
+  .low { color:var(--muted); }
+  button { font:inherit; padding:6px 14px; border:1px solid var(--line); border-radius:6px; background:#fff; cursor:pointer; }
+  button:hover { background:#f0f0ea; }
+  .msgs { font:12px/1.4 Consolas,monospace; color:var(--muted); white-space:pre-wrap; max-height:140px; overflow:auto; }
+  .note { font-size:12px; color:var(--warn); }
+  label { font-size:13px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>物块实时识别</h1>
+  <span id="state" class="pill">启动中</span>
+  <span class="stats" id="stats"></span>
+</header>
+<main>
+  <div class="view">
+    <canvas id="cv" width="640" height="480"></canvas>
+    <div class="empty" id="empty">等待第一张照片……</div>
+  </div>
+  <aside>
+    <div class="card">
+      <h2>本张识别到</h2>
+      <div><span class="total" id="total">0</span> 个物块</div>
+      <table id="summary"></table>
+    </div>
+    <div class="card">
+      <h2>逐个结果（置信度）</h2>
+      <div id="dets"></div>
+      <div style="margin-top:8px"><label><input type="checkbox" id="showConf" checked> 图上显示置信度</label></div>
+    </div>
+    <div class="card">
+      <button id="save">保存这张</button>
+      <button id="pause">暂停画面</button>
+      <div id="saved" class="stats" style="margin-top:6px"></div>
+    </div>
+    <div class="card">
+      <h2>模型</h2>
+      <div id="model" class="stats"></div>
+      <div id="draftNote" class="note" hidden>这是标注用的草稿模型：用已审核的实拍照片训练，还没有独立验收，结果仅供演示参考。</div>
+    </div>
+    <div class="card">
+      <h2>相机消息</h2>
+      <div class="msgs" id="msgs"></div>
+    </div>
+  </aside>
+</main>
+<script>
+const NAMES = ["cylinder","cube","cuboid","tri_prism","pent_prism","hex_prism","cone","tetrahedron","sphere"];
+const COLORS = ["#e6194b","#3cb44b","#4363d8","#f58231","#911eb4","#42d4f4","#f032e6","#9a6324","#808000"];
+const color = c => COLORS[Math.max(0, NAMES.indexOf(c))];
+const STATE_TEXT = {streaming:"正在接收", connecting:"连接中", disconnected:"未连接", starting:"启动中"};
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+let shownSeq = -1, paused = false, lastResult = null, loading = false;
+const img = new Image();
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+function draw(result) {
+  cv.width = result.width; cv.height = result.height;
+  ctx.drawImage(img, 0, 0);
+  const showConf = document.getElementById("showConf").checked;
+  const lw = Math.max(2, result.width / 320);
+  for (const d of result.detections) {
+    const c = color(d.class);
+    ctx.lineWidth = lw; ctx.strokeStyle = c; ctx.fillStyle = c + "33";
+    if (d.polygon.length >= 3) {
+      ctx.beginPath();
+      d.polygon.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else {
+      const [x1, y1, x2, y2] = d.box; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    }
+    const text = d.chinese + (showConf ? " " + Math.round(d.confidence * 100) + "%" : "");
+    ctx.font = `bold ${Math.round(14 * lw / 2)}px "Microsoft YaHei", sans-serif`;
+    const w = ctx.measureText(text).width + 8, h = Math.round(18 * lw / 2);
+    let x = d.box[0], y = d.box[1] - h; if (y < 0) y = d.box[1];
+    ctx.fillStyle = c; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = "#fff"; ctx.textBaseline = "top"; ctx.fillText(text, x + 4, y + 2);
+  }
+}
+
+function panel(result) {
+  document.getElementById("total").textContent = result.detections.length;
+  document.getElementById("summary").innerHTML = result.summary.map(s =>
+    `<tr><td><span class="sw" style="background:${color(s.class)}"></span>${esc(s.chinese)}</td><td class="n">${s.count}</td></tr>`).join("");
+  document.getElementById("dets").innerHTML = result.detections.map(d =>
+    `<div class="det ${d.confidence < 0.5 ? "low" : ""}"><span><span class="sw" style="background:${color(d.class)}"></span>${esc(d.chinese)}</span><span>${Math.round(d.confidence * 100)}%</span></div>`
+  ).join("") || '<div class="low">没有识别到物块</div>';
+}
+
+async function tick() {
+  try {
+    const s = await (await fetch("/api/state")).json();
+    const st = document.getElementById("state");
+    st.className = "pill " + s.source.state; st.textContent = STATE_TEXT[s.source.state] || s.source.state;
+    const r = s.result;
+    document.getElementById("stats").textContent =
+      `相机 ${s.camera_fps} 张/秒 · 已收 ${s.frames_received} · 已识别 ${s.frames_recognised} · 跳过 ${s.frames_skipped}` +
+      (r ? ` · 识别耗时 ${r.inference_ms} ms · 照片距今 ${(s.now - r.received_at).toFixed(1)} 秒` : "");
+    const m = s.model;
+    document.getElementById("model").innerHTML = `${esc(m.checkpoint)}<br>SHA-256 ${esc(m.sha256.slice(0, 12))}… · 置信度阈值 ${m.confidence}`;
+    document.getElementById("draftNote").hidden = !m.draft;
+    document.getElementById("msgs").textContent = s.source.messages.join("\n");
+    if (r && r.seq !== shownSeq && !paused && !loading) {
+      loading = true;
+      img.onload = () => { draw(r); panel(r); lastResult = r; shownSeq = r.seq; loading = false;
+                           document.getElementById("empty").hidden = true; };
+      img.onerror = () => { loading = false; };
+      img.src = "/frame.jpg?seq=" + r.seq;
+    }
+  } catch (e) {
+    const st = document.getElementById("state");
+    st.className = "pill disconnected"; st.textContent = "演示程序已停止";
+  }
+  setTimeout(tick, 200);
+}
+
+document.getElementById("showConf").onchange = () => { if (lastResult) draw(lastResult); };
+document.getElementById("pause").onclick = e => { paused = !paused; e.target.textContent = paused ? "继续画面" : "暂停画面"; };
+document.getElementById("save").onclick = async () => {
+  const out = document.getElementById("saved");
+  if (shownSeq < 0) { out.textContent = "还没有识别结果"; return; }
+  const res = await fetch("/api/save?seq=" + shownSeq, {method: "POST"});
+  const body = await res.json();
+  out.textContent = res.ok ? "已保存：" + body.saved : body.error;
+};
+tick();
+</script>
+</body>
+</html>
