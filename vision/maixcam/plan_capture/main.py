@@ -5,7 +5,7 @@
 
   主页三个按钮：
     灯光测试 —— 每换一种打光拍一张，存 /root/sorting/capture/light_test/light_NN.jpg，电脑上分析后定灯光。
-    评估集   —— eval_s03，60 张；训练集 —— train_s04，150 张。按 plan.json（由 docs/拍摄清单/capture_plan.csv
+    评估集   —— eval_s03，30 张；训练集 —— train_s04，80 张。按 plan.json（由 docs/拍摄清单/capture_plan.csv
                生成）逐张显示场景和要摆的物块，点「拍照」存 /root/sorting/capture/<会话>/<会话>_NNNN.jpg 并跳到下一张。
   相机锁定：640x480，曝光、增益按 camera_lock.json（默认 9994 / 2688，与以前的训练照片一致）。
   白平衡：第一次进入评估集或训练集时，自动白平衡先稳定 2 秒，再把当时的白平衡增益写进 camera_lock.json 并锁定；
@@ -156,6 +156,7 @@ def home(ui, cam):
     b_eval = (20, 160, ui.W - 40, 70)
     b_train = (20, 250, ui.W - 40, 70)
     b_exit = (ui.W - 120, ui.H - 60, 110, 50)
+    plan_all = read_json(os.path.join(APP_DIR, "plan.json"), {})
     while not app.need_exit():
         img = preview(ui, cam.read())
         img.draw_rect(0, 0, ui.W, ui.H, image.COLOR_BLACK, -1)
@@ -163,8 +164,9 @@ def home(ui, cam):
         ui.text(img, 20, 15, "清单拍照  曝光 %s 增益 %s  白平衡%s" % (
             st["exposure_read"], st["gain_read"], "已锁定" if st["wb_locked"] else "自动（进入会话时锁定）"),
             image.COLOR_YELLOW)
-        for r, name, session, n in ((b_eval, "评估集 eval_s03", "eval_s03", 60), (b_train, "训练集 train_s04", "train_s04", 150)):
-            done = len(done_set(session))
+        for r, name, sess in ((b_eval, "评估集 eval_s03", "eval_s03"), (b_train, "训练集 train_s04", "train_s04")):
+            done = len(done_set(sess))
+            n = len(plan_all.get(sess, []))
             ui.button(img, r, "%s   已拍 %d / %d" % (name, done, n), image.COLOR_GREEN)
         ui.button(img, b_light, "灯光测试（每种打光拍一张）", image.COLOR_WHITE)
         ui.button(img, b_exit, "退出", image.COLOR_RED)
@@ -238,7 +240,7 @@ def session(ui, cam, name):
         "session": name, "width": CAM_W, "height": CAM_H,
         "camera": {"exposure_set": lock.get("exposure"), "gain_set": lock.get("gain"),
                    "exposure_read": st["exposure_read"], "gain_read": st["gain_read"], "wb_gain": st["wb_gain"]},
-        "requested": len(plan), "plan_source": "docs/拍摄清单/capture_plan.csv", "images": []}
+        "requested": len(plan), "plan_source": "docs/拍摄清单/capture_plan_accept1.csv", "images": []}
     done = done_set(name)
     idx = next((i for i, p in enumerate(plan) if p["photo"] + ".jpg" not in done), len(plan) - 1)
     b_prev = (6, ui.H - 66, 110, 60)
