@@ -103,6 +103,17 @@ class RefineDotTests(unittest.TestCase):
         img = self.image_with_dot(120, 80, 100.0, 60.0, 4)
         self.assertIsNone(cm.refine_dot(img, 120, 80, 15, 15, radius=10))
 
+    def test_dark_edge_next_to_dot_does_not_pull_centre(self):
+        # 11-30：板上 refine 把窗口里所有暗像素取平均，托盘边/阴影把中心拉偏 10-25 px
+        w, h = 120, 100
+        img = self.image_with_dot(w, h, 50.0, 40.0, 6)
+        for y in range(62, 75):
+            for x in range(40, 120):
+                img[y * w + x] = 20
+        x, y, _ = cm.refine_dot(img, w, h, 58, 48, radius=24)
+        self.assertAlmostEqual(x, 50.0, delta=0.5)
+        self.assertAlmostEqual(y, 40.0, delta=0.5)
+
     def test_clamps_at_image_border(self):
         img = self.image_with_dot(50, 50, 2.0, 2.0, 3)
         res = cm.refine_dot(img, 50, 50, 0, 0, radius=10)
