@@ -138,30 +138,64 @@ def summarise(pixels, machine_mm):
 
 
 def refine_dot(gray, width, height, x0, y0, radius=24, dark=True):
-    """Refine a tapped dot to the centroid of the dark (or light) blob near it.
+    """Refine a tapped dot to the centre of the dark (or light) blob under or nearest the tap.
 
     ``gray`` is a flat row-major sequence of 0-255 values.  The threshold is
     the midpoint between the darkest and brightest pixel in the window, so it
-    adapts to lighting.  Returns (x, y, pixel_count) or None.
+    adapts to lighting.  Only one connected blob is used: the one containing
+    the tap, else the nearest roughly round one that does not run off the
+    window.  (Until 11-30 every dark pixel in the window was averaged, so a
+    tray edge or a shadow next to the dot pulled the centre 10-25 px away.)
+    Returns (x, y, pixel_count) or None.
     """
     x0, y0 = int(round(x0)), int(round(y0))
-    xs = range(max(0, x0 - radius), min(width, x0 + radius + 1))
-    ys = range(max(0, y0 - radius), min(height, y0 + radius + 1))
-    window = [gray[y * width + x] for y in ys for x in xs]
-    if not window:
+    xa, xb = max(0, x0 - radius), min(width, x0 + radius + 1)
+    ya, yb = max(0, y0 - radius), min(height, y0 + radius + 1)
+    ww, wh = xb - xa, yb - ya
+    if ww <= 0 or wh <= 0:
         return None
+    window = [gray[y * width + x] for y in range(ya, yb) for x in range(xa, xb)]
     lo, hi = min(window), max(window)
     if hi - lo < 30:
         return None
     thr = (lo + hi) / 2.0
-    sx = sy = n = 0
-    for y in ys:
-        for x in xs:
-            v = gray[y * width + x]
-            if (v < thr) if dark else (v > thr):
-                sx += x
-                sy += y
-                n += 1
-    if n < 4 or n > 0.6 * len(window):
+    mask = [((v < thr) if dark else (v > thr)) for v in window]
+    if sum(mask) > 0.6 * len(window):
         return None
-    return (sx / n, sy / n, n)
+    seen = [False] * len(window)
+    tap_i = (y0 - ya) * ww + (x0 - xa) if (xa <= x0 < xb and ya <= y0 < yb) else -1
+    best = None
+    for start in range(len(window)):
+        if not mask[start] or seen[start]:
+            continue
+        seen[start] = True
+        stack, comp = [start], []
+        while stack:
+            i = stack.pop()
+            comp.append(i)
+            cx, cy = i % ww, i // ww
+            for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                if 0 <= nx < ww and 0 <= ny < wh:
+                    j = ny * ww + nx
+                    if mask[j] and not seen[j]:
+                        seen[j] = True
+                        stack.append(j)
+        n = len(comp)
+        if n < 4:
+            continue
+        xs = [i % ww for i in comp]
+        ys = [i // ww for i in comp]
+        bw, bh = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+        # 碰到窗口内侧边（不是图像边）说明这块比窗口还大：托盘边、阴影，不是圆点
+        runs_off = ((min(xs) == 0 and xa > 0) or (min(ys) == 0 and ya > 0) or
+                    (max(xs) == ww - 1 and xb < width) or (max(ys) == wh - 1 and yb < height))
+        round_ish = max(bw, bh) <= 2 * min(bw, bh) and n >= 0.45 * bw * bh
+        mx, my = sum(xs) / float(n) + xa, sum(ys) / float(n) + ya
+        d2 = (mx - x0) ** 2 + (my - y0) ** 2
+        hit = tap_i in comp
+        if runs_off or not (round_ish or hit):
+            continue
+        key = (0 if hit else 1, d2)
+        if best is None or key < best[0]:
+            best = (key, (mx, my, n))
+    return best[1] if best else None

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>网页标定</title>
+<style>
+body{margin:0;font:14px system-ui,sans-serif;background:#111;color:#eee}
+#wrap{display:flex;gap:12px;padding:10px;flex-wrap:wrap}
+#view{position:relative;flex:1 1 640px;max-width:960px}
+#img{width:100%;display:block;background:#222;cursor:crosshair}
+#ov{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+#panel{flex:0 0 340px}
+fieldset{border:1px solid #444;margin:0 0 8px;padding:6px}
+legend{color:#9cf}
+button{margin:2px;padding:8px 10px;background:#333;color:#eee;border:1px solid #666;border-radius:4px;cursor:pointer}
+button:hover{background:#444} button.on{background:#264;border-color:#4a6} button.warn{background:#633}
+#hint{color:#fd6;min-height:2.6em} #mode{color:#9cf}
+table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid #333;padding:2px 4px;text-align:right}
+.bad{color:#f66}.ok{color:#6f6}
+</style></head><body>
+<div id="wrap">
+ <div id="view"><img id="img" alt="相机"><canvas id="ov"></canvas>
+  <div id="mode"></div><div id="hint"></div></div>
+ <div id="panel">
+  <fieldset><legend>位置</legend><div id="pos">-</div></fieldset>
+  <fieldset><legend>点动（按住连续走）</legend>
+   步长 <select id="step"><option value="5">0.5 mm</option><option value="20" selected>2 mm</option><option value="100">10 mm</option></select><br>
+   <button data-jog="X,-1">X−</button><button data-jog="X,1">X+</button>
+   <button data-jog="Y,-1">Y−</button><button data-jog="Y,1">Y+</button><br>
+   <button id="lim">软限位</button><button id="zero" class="warn">设零点</button></fieldset>
+  <fieldset><legend>升降 / 夹爪</legend>
+   <button data-op='lift' data-a='{"to":"top"}'>升到顶</button><button data-op='lift' data-a='{"to":"bottom"}'>降到底</button>
+   <button data-op='lift' data-a='{"delta":10}'>+10µs</button><button data-op='lift' data-a='{"delta":-10}'>−10µs</button><br>
+   <button data-op='grip' data-a='{"open":true}'>张开</button><button data-op='grip' data-a='{"open":false}'>闭合</button></fieldset>
+  <fieldset><legend>标定点</legend>
+   <button data-op='rec'>记录点（先降到圆点上）</button><br>
+   <button data-op='confirm' class="on">确认</button><button data-op='cancel'>放弃</button><button data-op='undo' class="warn">撤销末点</button>
+   <div id="fit"></div><table id="pts"></table></fieldset>
+  <fieldset><legend>其它记录（再按一次确认）</legend>
+   <button data-rec="park">停靠点</button><button data-rec="safe">安全高度</button>
+   <button data-rec="drop">投放孔</button><button data-rec="pick">抓取高度</button><div id="rec"></div></fieldset>
+  <fieldset><legend>测试</legend><button id="test">测试模式：点画面</button><button data-op='go_park'>回停靠点</button></fieldset>
+ </div></div>
+<script>
+const K=new URLSearchParams(location.search).get('k')||'';
+const $=id=>document.getElementById(id);
+let S=null,testMode=false,busy=false,armed=null,photoSeq=-1;
+async function op(name,args){
+  if(busy)return null; busy=true;
+  try{const r=await fetch('/op?k='+K,{method:'POST',body:JSON.stringify({op:name,args:args||{}})});
+      const j=await r.json(); if(j.state)show(j.state); if(!j.ok)$('hint').textContent='失败：'+j.error; return j;}
+  catch(e){$('hint').textContent='连接失败：'+e;return null}
+  finally{busy=false}}
+function show(s){S=s;const p=s.pos;
+  $('pos').innerHTML=(p?`X ${p.x.toFixed(1)}  Y ${p.y.toFixed(1)} mm`:'未知')+`<br>升降 ${s.lift} µs（${s.lift_lo}~${s.lift_hi}，记录点需 ≤ ${s.rec_lift_max}）`+
+    `<br>通信 <span class="${s.alive?'ok':'bad'}">${s.alive?'正常':'无应答'}</span>`;
+  $('hint').textContent=s.hint||''; $('lim').className=s.lim?'on':'warn'; $('lim').textContent=s.lim?'软限位：开':'软限位：关';
+  $('mode').textContent=s.pending?'照片：点圆点中心，再按「确认」':(testMode?'测试模式：点画面上任意位置，夹爪过去并降到抓取高度':'实时画面');
+  const f=s.fit; $('fit').innerHTML=f?`留一误差 <b class="${f.loo_max_mm<=2?'ok':'bad'}">${f.loo_rms_mm} mm（最大 ${f.loo_max_mm}）</b>，拟合 ${f.fit_rms_mm}`:`点数 ${s.points.length}（满 6 个算误差）`;
+  $('pts').innerHTML='<tr><th>#</th><th>X</th><th>Y</th><th>µs</th><th>留一</th></tr>'+s.points.map(q=>`<tr><td>${q.id}</td><td>${q.x.toFixed(1)}</td><td>${q.y.toFixed(1)}</td><td>${q.lift_us}</td><td class="${q.loo_mm>2?'bad':''}">${q.loo_mm??''}</td></tr>`).join('');
+  $('rec').textContent=`停靠 ${s.park||'-'}  投放 ${s.drop||'-'}  安全 ${s.safe_us??'-'}  抓取 ${s.pick_us??'-'}`;
+  if(s.pending&&s.photo_seq!==photoSeq){photoSeq=s.photo_seq;$('img').src='/photo.jpg?k='+K+'&s='+photoSeq}
+  draw()}
+function draw(){const c=$('ov'),im=$('img');c.width=im.clientWidth;c.height=im.clientHeight;if(!S)return;
+  const k=c.width/S.camera[0],g=c.getContext('2d');
+  const cross=(p,col,t)=>{if(!p)return;g.strokeStyle=col;g.lineWidth=2;const x=p[0]*k,y=p[1]*k;g.beginPath();g.moveTo(x-9,y);g.lineTo(x+9,y);g.moveTo(x,y-9);g.lineTo(x,y+9);g.stroke();if(t){g.fillStyle=col;g.fillText(t,x+6,y-6)}};
+  S.points.forEach(q=>cross(q.px,'#3f3',String(q.id)));
+  if(S.pending){cross(S.tap,'#f33');cross(S.refined,'#39f')}
+  if(S.test&&!S.pending)cross(S.test.px,'#fc3','测')}
+async function loop(){ if(!(S&&S.pending)){const im=new Image();im.onload=()=>{if(!(S&&S.pending)){$('img').src=im.src;}};im.src='/live.jpg?k='+K+'&t='+Date.now()}
+  try{const r=await fetch('/state?k='+K);if(r.ok)show(await r.json());else $('hint').textContent='口令不对：用 MaixCAM 屏幕上的完整网址打开'}catch(e){}
+  setTimeout(loop,300)}
+$('img').onload=draw;
+$('img').onclick=e=>{if(!S)return;const r=e.target.getBoundingClientRect(),k=S.camera[0]/r.width;
+  const x=(e.clientX-r.left)*k,y=(e.clientY-r.top)*k;
+  if(S.pending)op('tap',{x,y}); else if(testMode)op('test',{x,y})};
+document.querySelectorAll('[data-op]').forEach(b=>b.onclick=()=>op(b.dataset.op,b.dataset.a?JSON.parse(b.dataset.a):{}));
+document.querySelectorAll('[data-rec]').forEach(b=>b.onclick=()=>{const n=b.dataset.rec;
+  if(armed===n){armed=null;op(n)}else{armed=n;$('hint').textContent='再按一次「'+b.textContent+'」保存';setTimeout(()=>{if(armed===n)armed=null},2500)}});
+document.querySelectorAll('[data-jog]').forEach(b=>{let held=false;
+  const go=async()=>{const [ax,sg]=b.dataset.jog.split(',');while(held){const j=await op('jog',{axis:ax,d10:+sg*+$('step').value});if(!j||!j.ok)break}};
+  b.onpointerdown=e=>{held=true;b.setPointerCapture(e.pointerId);go()};b.onpointerup=b.onpointercancel=()=>{held=false}});
+$('lim').onclick=()=>op('lim',{on:!(S&&S.lim)});
+$('zero').onclick=()=>{if(confirm('夹爪已经对准零点标记了吗？设零点后之前记的点都要按新零点重做。'))op('zero')};
+$('test').onclick=()=>{testMode=!testMode;$('test').className=testMode?'on':''};
+loop();
+</script></body></html>
