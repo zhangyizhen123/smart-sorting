@@ -84,8 +84,10 @@ def stop(name: str) -> dict:
     meta = json.loads((JOBS_DIR / name / "job.json").read_text(encoding="utf-8"))
     if not alive(meta["pid"]):
         return {"name": name, "pid": meta["pid"], "stopped": False, "reason": "not running"}
-    result = subprocess.run(["taskkill", "/PID", str(meta["pid"]), "/T", "/F"], capture_output=True, text=True)
-    return {"name": name, "pid": meta["pid"], "stopped": result.returncode == 0, "output": result.stdout.strip()}
+    # taskkill prints in the console code page (GBK on Chinese Windows), not UTF-8.
+    result = subprocess.run(["taskkill", "/PID", str(meta["pid"]), "/T", "/F"], capture_output=True)
+    output = (result.stdout or b"").decode("utf-8", errors="replace").strip()
+    return {"name": name, "pid": meta["pid"], "stopped": result.returncode == 0, "output": output}
 
 
 def main() -> None:

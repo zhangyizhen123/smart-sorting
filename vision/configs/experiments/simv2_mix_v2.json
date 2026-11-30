@@ -1,0 +1,75 @@
+{
+  "name": "simv2_mix_v2",
+  "purpose": "渲染+实拍混合路线（D-08）：仿真 v2 起点；训练集 dataset/suites/simv2_mix_v1 = sim_render_v2 训练集按种子 42 抽 1500 张 + draft_boot_v2 实拍 67 张重复 5 次，验证用 67 张实拍原图（build_mixed_suite.py 生成）。混入渲染图是为了保住纯实拍微调会丢掉的五棱柱、三棱柱。lr 0.0005，40 轮。所有候选都用跨类别去重。评估集 s02_unseen30 只作诊断。 v2：训练机内存紧张（机主常驻程序占约 3.3 GB 显存、物理内存仅剩约 4 GB），v1 在 dataloader 共享内存（错误 1455）和显存不足上失败，改为 batch 4、workers 0；Ultralytics 按名义批量 64 累积梯度，有效批量不变。",
+  "output": "runs/experiments/simv2_mix_v2",
+  "seed": 42,
+  "threads": 4,
+  "thresholds": [
+    0.5
+  ],
+  "suites": {
+    "s02_unseen30": {
+      "dataset": "dataset/_peek/s02_unseen30",
+      "role": "diagnostic"
+    }
+  },
+  "train": {
+    "data": "dataset/suites/simv2_mix_v1/data.yaml",
+    "manifest": "dataset/suites/simv2_mix_v1/manifest.jsonl",
+    "initial_model": "runs/experiments/sim_render_v2_train/train/weights/best.pt",
+    "epochs": 40,
+    "patience": 40,
+    "imgsz": 640,
+    "batch": 4,
+    "device": "0",
+    "threads": 4,
+    "workers": 0,
+    "cache": "none",
+    "lr0": 0.0005,
+    "warmup_epochs": 2.0
+  },
+  "candidates": {
+    "mix_best_agn": {
+      "trained": "best",
+      "settings": {
+        "imgsz": 640,
+        "conf": 0.25,
+        "iou": 0.7,
+        "device": 0,
+        "retina_masks": true,
+        "agnostic_nms": true
+      }
+    },
+    "sim_v2_agn": {
+      "model": "runs/experiments/sim_render_v2_train/train/weights/best.pt",
+      "settings": {
+        "imgsz": 640,
+        "conf": 0.25,
+        "iou": 0.7,
+        "device": 0,
+        "retina_masks": true,
+        "agnostic_nms": true
+      }
+    },
+    "ft_lowlr_v1_agn": {
+      "model": "runs/experiments/simreal_ft_lowlr_v1/train/weights/best.pt",
+      "settings": {
+        "imgsz": 640,
+        "conf": 0.25,
+        "iou": 0.7,
+        "device": 0,
+        "retina_masks": true,
+        "agnostic_nms": true
+      }
+    }
+  },
+  "comparisons": [
+    {
+      "candidate": "mix_best_agn",
+      "baseline": "ft_lowlr_v1_agn",
+      "suite": "s02_unseen30",
+      "unit": "image",
+      "resamples": 2000
+    }
+  ]
+}

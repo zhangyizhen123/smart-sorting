@@ -45,7 +45,7 @@
 
 ## 3. 硬件要点
 
-来源：用户本机 `stm32_snapshot/f103_remote/f103_remote_main.c`（当前板上固件）和 `maixcam_app_snapshot/{super_remote,servo_remote}/main.py`，2026-11-29 核对。这两个快照目录目前不在仓库里。
+来源：`stm32_snapshot/f103_remote/f103_remote_main.c`（当前板上固件，同目录 `f103_remote.hex` 是回退用的原固件）和 `maixcam_app_snapshot/{super_remote,servo_remote}/main.py`，2026-11-29 核对，两个快照目录都已入库。
 
 - 串口：MaixCAM 2 `/dev/ttyS0`（A28=UART0_TX → STM32 PA10，A29=UART0_RX ← STM32 PA9，共地），115200 8N1，每条指令以 `\n` 结尾。STM32 应答 `READY` / `OK` / `DONE` / `ERR` / `POS,x,y,slot` / `SV,a,b,c`。
   - **ttyS0 同时是 MaixCAM 的 U-Boot/内核控制台**（`4880000.ax_uart`，`earlycon` 与 U-Boot `console=ttyS0`，2026-11-29 核实）。开机日志会发给 STM32，STM32 每行回 `ERR`，若 STM32 先上电，这些回包会打断 U-Boot 自动启动、卡在开机界面。已把 U-Boot `bootdelay` 由 0 改为 -2（不检查按键直接启动；备份在设备 `/root/uboot_env_backup_20261129.txt`，回退 `fw_setenv bootdelay 0`）。若仍卡住，先给 MaixCAM 上电、进桌面后再给 STM32 上电，并考虑在 STM32 TX→A29 之间串 1 kΩ 电阻防止反向供电。
@@ -92,9 +92,22 @@
 ## 5. 首次接手
 
 1. 读本文件，`git status --short --branch`，保留现有工作区改动。
-2. 读 `README.md` 和 `docs/Agent交接.md`，按交接文档重建环境并自检。
+2. 读 `docs/交接说明.md`（当前进度、下一步、需要人在现场做的事）和 `docs/环境搭建.md`；用 `scripts/setup_env.ps1`（Linux/WSL：`scripts/setup_env.sh`）重建环境，`scripts/run_checks.ps1` / `.sh` 自检。`docs/Agent交接.md` 是 11-07 的旧版交接，环境部分以 `docs/环境搭建.md` 为准。
 3. 读 `docs/任务跟踪表.md`，开始任务前核对 CSV 中对应编号的状态、依赖、输入和验收标准。
 4. 读 `docs/联合优化模型验收结果.md`，了解默认模型和指标边界。
 5. 读 `docs/历史会话提炼.md`，了解 11-07 至 11-29 本机会话里的决定、被推翻的旧值和仍缺的资料。
 
 首次接手的默认范围是理解项目、恢复 CPU 开发环境、验证测试和演示，并提出三个带任务编号的后续建议。Git 仓库只含代码、三版模型和样例；训练数据、完整实验记录、第三方参考资料、原机器的 Python 环境，以及 RTX5060 双人操作手册（按用户要求留在原机器本地）都不随仓库提供。
+
+## 6. 协作约定与项目记忆（2026-11-30 从组长的 Claude 项目记忆整理）
+
+- 组长偏好：只看成果。Claude 自己定方向、自己拍板、效果不好自己换路线；只有必须由人动手的事（摆物块、拍照、烧录、在设备上点允许、提供外部信息）才找人，且汇总成一份清单、写清具体做什么。
+- 能从仓库、建模文件、网上查到的不问人；物块尺寸查 `models/blocks_40mm`。
+- 数据：`pilot_s01` 照片**永不用于训练**（只可诊断、量化校准）；评估集只用副本，不在诊断集上反复调参。比赛用截短的小托盘。
+- 比赛策略：抓取可靠优先于速度；拿不准就跳过；第 7 类（不认识的）不抓。
+- 模型：渲染 + 实拍微调最好（simreal_ft_lowlr_v1 + 跨类别 NMS 在 s02_unseen30 上 90.76%，诊断用）；板上后处理也要用跨类别 NMS。MaixHub 只能训分类/检测，不能训分割，分割模型自己训、用 Pulsar2 转 axmodel（`models/deploy_maixcam2/`）。
+- 训练机 yhj（借用的 RTX 5060 笔记本，Tailscale + ssh，连不上 GitHub，用 git bundle 传代码）：workers 0、batch 4；自动训练队列 `vision/scripts/train_queue.py`。连接细节见 `docs/环境搭建.md` 第 5 节；IP、账户、指纹不入库。
+- MaixCAM 上已装：calib_points（含 LIFT CAL）、chess_snap、pick_place、repeat_test，以及原有的 super_remote、servo_remote。
+- 11-29 第一次重复测试时 MaixCAM“死机”是用户手动断电，已结案；接线图 v2 的独立 5V 仍建议做。
+- 不读 `keys/`、`api_keys.txt` 等密钥文件；`.claude/settings.json` 只放项目级权限，不放密钥。
+- 交接入口和当前进度：`docs/交接说明.md`。
