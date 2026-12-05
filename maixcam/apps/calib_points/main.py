@@ -37,7 +37,7 @@ DATA_PATH = OUT_DIR + "/machine_calib.json"
 LOG = "/root/calib_points.log"
 
 # 升降（CH2，180° 舵机，脉宽越小越低，与 servo_remote 的 LOWER 方向一致）
-LIFT_MIN_US = 1300          # 保守窗口；实测行程后再放宽
+LIFT_MIN_US = 1100          # 12-05 用户实测 1300 还没降到底，下限改 1100
 LIFT_MAX_US = 1700
 LIFT_STEP_US = 10
 SLEW_US_PER_MS = 2          # 固件 SV_SLEW：每毫秒最多变 2 us

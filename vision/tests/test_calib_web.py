@@ -125,7 +125,7 @@ class WebOpsTest(unittest.TestCase):
         d = json.loads((Path(self.tmp.name) / "machine_calib.json").read_text(encoding="utf-8"))
         self.assertEqual(len(d["points"]), 9)
         self.assertLess(d["fit"]["loo_max_mm"], 0.5)
-        self.assertTrue(all(p["lift_us"] == 1300 for p in d["points"]))
+        self.assertTrue(all(p["lift_us"] == 1100 for p in d["points"]))
         with self.assertRaises(wo.OpError):
             o.run("drop", {})                                  # 还在停靠点
         self.dev.x10, self.dev.y10 = 1500, 850
@@ -135,11 +135,11 @@ class WebOpsTest(unittest.TestCase):
         o.run("lift", {"delta": 100})
         o.run("lift", {"delta": 50})
         o.run("pick", {})
-        self.assertEqual(o.d["lift_pick_us"], 1450)
+        self.assertEqual(o.d["lift_pick_us"], 1250)
         qx, qy = mm_to_px(60, 50)
         o.run("test", {"x": qx, "y": qy})
         self.assertLess(abs(self.dev.x10 - 600), 10)
-        self.assertEqual(self.dev.sent[-1], "SP2,1450")
+        self.assertEqual(self.dev.sent[-1], "SP2,1250")
         s = json.dumps(o.state())
         self.assertIn("loo_rms_mm", s)
 
