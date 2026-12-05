@@ -68,6 +68,12 @@ class Photo:
         crop = self.img.crop(x0, y0, w, h)
         return crop.to_format(image.Format.FMT_GRAYSCALE).to_bytes()
 
+    def rgb(self, x0, y0, w, h):
+        return self.img.crop(x0, y0, w, h).to_format(image.Format.FMT_RGB888).to_bytes()
+
+    def rgb_small(self, sw, sh):
+        return self.img.resize(sw, sh).to_format(image.Format.FMT_RGB888).to_bytes()
+
 
 def jpeg_bytes(img):
     try:
@@ -147,6 +153,12 @@ def make_handler(sh):
                 if body is None:
                     return self._send(503, b"no frame yet", "text/plain")
                 return self._send(200, body, "image/jpeg")
+            if p == "/bc.jpg":
+                try:
+                    with open(OUT_DIR + "/bc_last.jpg", "rb") as f:
+                        return self._send(200, f.read(), "image/jpeg")
+                except Exception:
+                    return self._send(404, b"no photo", "text/plain")
             if p == "/photo.jpg":
                 try:
                     with open(OUT_DIR + "/pending.jpg", "rb") as f:
@@ -244,6 +256,9 @@ def main():
                 log(traceback.format_exc())
             last_state = 0           # 立刻刷新状态再回复
             now = now_ms()
+        elif ops.bc_tick():          # 放块标定：每圈走一步（暂停/停止请求在两步之间处理）
+            last_state = 0
+            now = now_ms()
 
         if now - last_beat > HEART_MS:
             last_beat = now
@@ -310,6 +325,10 @@ def main():
     for j in pending:
         j["error"] = "app 已退出"
         j["done"].set()
+    try:
+        ops.op_bc_stop()             # 放块标定中途退出：升到安全高度
+    except Exception:
+        pass
     if server is not None:
         try:
             server.shutdown()

@@ -150,5 +150,134 @@ class WebOpsTest(unittest.TestCase):
         self.assertIn("JY-20", self.dev.sent)
 
 
+class BlockWorld(FakeStm32):
+    """跟踪升降/夹爪：在抓取高度张开 = 块放在当前位置；在抓取高度闭合且块在下面 = 夹起。"""
+
+    def __init__(self, pick_us, slip=None):
+        super().__init__()
+        self.lift = 1700
+        self.pick_us = pick_us
+        self.block = None          # 托盘上的块 (x10, y10)；None = 在夹爪里
+        self.slip = slip or {}     # 第 n 次放下时块被碰歪多少 (dx10, dy10)
+        self.drops = 0
+
+    def write(self, data):
+        line = data.decode().strip()
+        if line.startswith("SP2,"):
+            self.lift = int(line.split(",")[1])
+        elif line.startswith("SP3,") and self.lift == self.pick_us:
+            us = int(line.split(",")[1])
+            if us == wo.GRIP_OPEN_US and self.block is None:
+                self.drops += 1
+                dx, dy = self.slip.get(self.drops, (0, 0))
+                self.block = (self.x10 + dx, self.y10 + dy)
+            elif us == wo.GRIP_CLOSE_US and self.block is not None:
+                self.block = None
+        super().write(data)
+
+
+class BlockPhoto:
+    W, H = 640, 480
+
+    def __init__(self, block_px):
+        self.c = block_px
+
+    def save(self, path):
+        Path(path).write_bytes(b"jpg")
+
+    def _px(self, x, y):
+        if self.c and abs(x - self.c[0]) <= 18 and abs(y - self.c[1]) <= 18:
+            return (200, 30, 30)
+        return (120, 120, 110)
+
+    def rgb(self, x0, y0, w, h):
+        return bytes(v for y in range(y0, y0 + h) for x in range(x0, x0 + w) for v in self._px(x + 0.5, y + 0.5))
+
+    def rgb_small(self, sw, sh):
+        k = self.W / sw
+        return bytes(v for y in range(sh) for x in range(sw) for v in self._px((x + 0.5) * k, (y + 0.5) * k))
+
+
+class BlockCalTest(unittest.TestCase):
+    def run_bc(self, slip=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        clock = Clock()
+        dev = BlockWorld(1350, slip)
+        link = Stm32Link(dev, clock.now, clock.sleep, start_thread=False)
+        dev.link = link
+
+        def grab():
+            return BlockPhoto(None if dev.block is None else mm_to_px(dev.block[0] / 10.0, dev.block[1] / 10.0))
+        o = wo.Ops(link, grab, tmp.name, sleep_ms=clock.sleep)
+        o.init()
+        o.d.update({"park_x10": 1900, "park_y10": 800, "lift_safe_us": 1700, "lift_pick_us": 1350,
+                    "points": [{"id": 1, "machine_x10": 0, "machine_y10": 0, "pixel": [1, 1]}]})
+        o.st["lift"] = 1700
+        with self.assertRaises(wo.OpError):
+            o.run("bc_start", {})                       # 没设区域角
+        dev.x10, dev.y10 = 300, -300
+        link.query_pos()
+        o.run("bc_corner", {"idx": 0})
+        dev.x10, dev.y10 = 1600, 700
+        link.query_pos()
+        o.run("bc_corner", {"idx": 1})
+        with self.assertRaises(wo.OpError):
+            o.run("bc_start", {})                       # 夹爪没夹块
+        o.run("grip", {"open": False})
+        o.run("bc_start", {})
+        with self.assertRaises(wo.OpError):
+            o.run("jog", {"axis": "X", "d10": 20})      # 进行中不许别的操作
+        n = 0
+        while o.bc_tick():
+            n += 1
+            self.assertLess(n, 500)
+        return o, dev, tmp
+
+    def test_block_calibration_fits_and_keeps_dot_backup(self):
+        o, dev, tmp = self.run_bc()
+        self.assertEqual(o.bc["state"], "done", o.bc["msg"])
+        self.assertIsNone(dev.block)                    # 最后块又在夹爪里
+        self.assertEqual((dev.x10, dev.y10), (1900, 800))
+        d = json.loads((Path(tmp.name) / "machine_calib.json").read_text(encoding="utf-8"))
+        self.assertEqual(d["fit"]["method"], "block40")
+        self.assertEqual(len(d["points"]), 16)
+        self.assertLess(d["fit"]["fit_rms_mm"], 0.5)
+        self.assertLess(d["fit"]["loo_max_mm"], 1.5)            # 角点外推 + 像素量化
+        self.assertEqual(d["dot_points_backup"][0]["id"], 1)
+        # 移动前总是先升到安全高度
+        sent = dev.sent
+        for i, c in enumerate(sent):
+            if c.startswith("GX,"):
+                lifts = [x for x in sent[:i] if x.startswith("SP2,")]
+                self.assertEqual(lifts[-1], "SP2,1700")
+
+    def test_bumped_block_is_dropped_as_outlier(self):
+        o, dev, tmp = self.run_bc(slip={6: (90, 0)})   # 第 6 次放下时块被碰歪 9 mm
+        self.assertEqual(o.bc["state"], "done", o.bc["msg"])
+        self.assertIn(6, o.d["fit"]["dropped"])
+        self.assertLess(o.d["fit"]["loo_max_mm"], 1.5)
+
+    def test_stop_lifts_to_safe(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        clock = Clock()
+        dev = BlockWorld(1350)
+        link = Stm32Link(dev, clock.now, clock.sleep, start_thread=False)
+        dev.link = link
+        o = wo.Ops(link, lambda: BlockPhoto(None), tmp.name, sleep_ms=clock.sleep)
+        o.init()
+        o.d.update({"park_x10": 1900, "park_y10": 800, "lift_safe_us": 1700, "lift_pick_us": 1350})
+        o.bc["corners"] = [[300, -300], [1600, 700]]
+        o.run("grip", {"open": False})
+        o.run("bc_start", {})
+        for _ in range(2):
+            o.bc_tick()
+        o.st["lift"] = 1350
+        o.run("bc_stop", {})
+        self.assertEqual(o.bc["state"], "stopped")
+        self.assertEqual(dev.sent[-1], "SP2,1700")
+
+
 if __name__ == "__main__":
     unittest.main()
