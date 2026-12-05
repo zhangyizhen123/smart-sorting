@@ -26,6 +26,12 @@ table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid #333;pa
    <button data-jog="X,-1">X−</button><button data-jog="X,1">X+</button>
    <button data-jog="Y,-1">Y−</button><button data-jog="Y,1">Y+</button><br>
    <button id="lim">软限位</button><button id="zero" class="warn">设零点</button></fieldset>
+  <fieldset><legend>XY 限位</legend>
+   <div id="limtxt"></div>
+   点动到边界后按：<button data-op='limit' data-a='{"which":"xmin"}'>记为 X最小</button><button data-op='limit' data-a='{"which":"xmax"}'>记为 X最大</button>
+   <button data-op='limit' data-a='{"which":"ymin"}'>记为 Y最小</button><button data-op='limit' data-a='{"which":"ymax"}'>记为 Y最大</button><br>
+   或手填（mm）：X <input id="lx0" size="4"> ~ <input id="lx1" size="4"> Y <input id="ly0" size="4"> ~ <input id="ly1" size="4">
+   <button id="limset">应用</button><button data-op='limit' data-a='{"reset":true}'>恢复默认</button></fieldset>
   <fieldset><legend>升降 / 夹爪</legend>
    <button data-op='lift' data-a='{"to":"top"}'>升到顶</button><button data-op='lift' data-a='{"to":"bottom"}'>降到底</button>
    <button data-op='lift' data-a='{"delta":10}'>+10µs</button><button data-op='lift' data-a='{"delta":-10}'>−10µs</button><br>
@@ -47,7 +53,7 @@ table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid #333;pa
 <script>
 const K=new URLSearchParams(location.search).get('k')||'';
 const $=id=>document.getElementById(id);
-let S=null,testMode=false,busy=false,armed=null,photoSeq=-1,bcN=0;
+let limInit=false,S=null,testMode=false,busy=false,armed=null,photoSeq=-1,bcN=0;
 async function op(name,args){
   if(busy)return null; busy=true;
   try{const r=await fetch('/op?k='+K,{method:'POST',body:JSON.stringify({op:name,args:args||{}})});
@@ -57,7 +63,9 @@ async function op(name,args){
 function show(s){S=s;const p=s.pos;
   $('pos').innerHTML=(p?`X ${p.x.toFixed(1)}  Y ${p.y.toFixed(1)} mm`:'未知')+`<br>升降 ${s.lift} µs（${s.lift_lo}~${s.lift_hi}，记录点需 ≤ ${s.rec_lift_max}）`+
     `<br>通信 <span class="${s.alive?'ok':'bad'}">${s.alive?'正常':'无应答'}</span>`;
-  $('hint').textContent=s.hint||''; $('lim').className=s.lim?'on':'warn'; $('lim').textContent=s.lim?'软限位：开':'软限位：关';
+  $('hint').textContent=s.hint||'';
+  $('limtxt').textContent=`当前限位 X ${s.limits[0]}~${s.limits[1]}，Y ${s.limits[2]}~${s.limits[3]} mm`+(s.user_limits?'（自定义）':'（固件默认）');
+  if(!limInit){limInit=true;['lx0','lx1','ly0','ly1'].forEach((id,i)=>$(id).value=s.limits[i])} $('lim').className=s.lim?'on':'warn'; $('lim').textContent=s.lim?'软限位：开':'软限位：关';
   $('mode').textContent=s.pending?'照片：点圆点中心，再按「确认」':(testMode?'测试模式：点画面上任意位置，夹爪过去并降到抓取高度':'实时画面');
   const f=s.fit; $('fit').innerHTML=f?`留一误差 <b class="${f.loo_max_mm<=2?'ok':'bad'}">${f.loo_rms_mm} mm（最大 ${f.loo_max_mm}）</b>，拟合 ${f.fit_rms_mm}`:`点数 ${s.points.length}（满 6 个算误差）`;
   $('pts').innerHTML='<tr><th>#</th><th>X</th><th>Y</th><th>µs</th><th>留一</th></tr>'+s.points.map(q=>`<tr><td>${q.id}</td><td>${q.x.toFixed(1)}</td><td>${q.y.toFixed(1)}</td><td>${q.lift_us}</td><td class="${q.loo_mm>2?'bad':''}">${q.loo_mm??''}</td></tr>`).join('');
@@ -86,6 +94,7 @@ document.querySelectorAll('[data-rec]').forEach(b=>b.onclick=()=>{const n=b.data
 document.querySelectorAll('[data-jog]').forEach(b=>{let held=false;
   const go=async()=>{const [ax,sg]=b.dataset.jog.split(',');while(held){const j=await op('jog',{axis:ax,d10:+sg*+$('step').value});if(!j||!j.ok)break}};
   b.onpointerdown=e=>{held=true;b.setPointerCapture(e.pointerId);go()};b.onpointerup=b.onpointercancel=()=>{held=false}});
+$('limset').onclick=()=>op('limit',{values:['lx0','lx1','ly0','ly1'].map(id=>$(id).value)});
 $('lim').onclick=()=>op('lim',{on:!(S&&S.lim)});
 $('zero').onclick=()=>{if(confirm('夹爪已经对准零点标记了吗？设零点后之前记的点都要按新零点重做。'))op('zero')};
 $('test').onclick=()=>{testMode=!testMode;$('test').className=testMode?'on':''};

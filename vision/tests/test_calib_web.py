@@ -149,6 +149,36 @@ class WebOpsTest(unittest.TestCase):
         self.ops.run("jog", {"axis": "Y", "d10": -20})
         self.assertIn("JY-20", self.dev.sent)
 
+    def test_user_xy_limits(self):
+        self.assertIn("SL,0,1930,-500,900", self.dev.sent)          # init 下发当前限位
+        self.dev.x10, self.dev.y10 = 1500, 600
+        self.link.query_pos()
+        self.ops.run("limit", {"which": "xmax"})
+        self.ops.run("limit", {"which": "ymax"})
+        self.assertIn("SL,0,1500,-500,600", self.dev.sent)
+        st = self.ops.state()
+        self.assertEqual(st["limits"], [0, 150, -50, 60])
+        self.assertTrue(st["user_limits"])
+        with self.assertRaises(wo.OpError):
+            self.ops.run("jog", {"axis": "X", "d10": 20})            # 越过新 X 最大
+        with self.assertRaises(wo.OpError):
+            self.ops.go_safe_then(1600, 0)                          # 自动移动也拦
+        self.ops.run("limit", {"values": ["5", "180.5", "-40", "85"]})
+        self.assertIn("SL,50,1805,-400,850", self.dev.sent)
+        saved = json.loads((Path(self.tmp.name) / "machine_calib.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["user_limits"], [50, 1805, -400, 850])
+        for bad in (["0", "10", "0", "100"], ["0", "400", "0", "100"], ["a", "1", "2", "3"], ["1", "2"]):
+            with self.assertRaises(wo.OpError):
+                self.ops.run("limit", {"values": bad})
+        self.ops.d.update({"park_x10": 1900, "park_y10": 800, "lift_safe_us": 1700})
+        self.ops.bc["corners"] = [[300, -300], [1600, 700]]
+        with self.assertRaises(wo.OpError):
+            self.ops.run("bc_dry", {})                              # 停靠点 X 190 超出 180.5，出发前就拒绝
+        self.assertEqual(self.ops.bc["state"], "idle")
+        self.ops.run("limit", {"reset": True})
+        self.assertIsNone(self.ops.d["user_limits"])
+        self.assertIn("SL,0,1930,-500,900", self.dev.sent[-3:])
+
 
 class BlockWorld(FakeStm32):
     """跟踪升降/夹爪：在抓取高度张开 = 块放在当前位置；在抓取高度闭合且块在下面 = 夹起。"""
