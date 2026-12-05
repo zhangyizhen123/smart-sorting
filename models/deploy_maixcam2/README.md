@@ -20,3 +20,14 @@
 | `board_eval.py` | 板上批量评估：输出框、类别、分数、掩码（.u8 原始字节）和耗时；在 MaixPy 的同类 NMS 之后再做一次跨类别 NMS |
 
 板上部署：`.mud` 和两个 `.axmodel` 放在同一目录，`nn.YOLO11(model=".../shape_seg.mud")`；输入 640×480 RGB。MaixPy 自带的 NMS 只在同类内去重，跨类别 NMS 要在应用层另做（参考 `board_eval.py`）。离线评估里这一步对所有候选都 +0.6~2.5 个点。
+
+## 第一次验收的类别映射（2026-12-05 决定）
+
+第一次验收只有正方体、圆柱、圆锥、球四种形状。分拣应用层把模型输出的 `tetrahedron` 当作 `cone`，其余不在这四种里的类别（cuboid、tri_prism、pent_prism、hex_prism）一律当「不认识、不抓」。
+模型仍输出 9 类，训练标签不改；以后验收需要正四面体时去掉这条映射即可。
+依据：eval_s03（30 张、232 块）上形状正确 197→206 块，圆锥 34/57→43/57（`/mnt/project-files/model-eval/2026-12-05_评估集eval_s03分析.md`）。
+
+```python
+ACCEPT1_MAP = {"cube": "cube", "cylinder": "cylinder", "cone": "cone", "sphere": "sphere", "tetrahedron": "cone"}
+shape = ACCEPT1_MAP.get(label)   # None 表示不抓
+```
