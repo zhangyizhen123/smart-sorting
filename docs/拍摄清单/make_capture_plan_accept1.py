@@ -9,21 +9,37 @@ BLOCKS = [c + s for s in SHAPES for c in COLORS]
 # 场景, 每张块数, 张数
 EVAL = [("全部16块", 16, 4), ("散放", 6, 8), ("紧贴+侧躺", 8, 6), ("手/遥控器在底角", 6, 4), ("空盘", 0, 2),
         ("散放·换光照", 8, 6)]
-TRAIN = [("全部16块", 16, 10), ("散放", 5, 16), ("散放", 10, 14), ("紧贴+侧躺", 8, 14), ("手/遥控器在底角", 6, 8),
-         ("空盘", 0, 3), ("空盘+手/遥控器在底角", 0, 3), ("换光照", 8, 12)]
+# 训练集 v2（2026-12-05，按 eval_s03 结果加强圆锥和白色）：圆锥 34/57、白色 45/59 最差，
+# 主要是圆锥被认成四面体/球、侧躺圆柱被认成球、白圆锥/白球在白托盘上漏检。
+# 第 4 项是必放的块；其余随机补足，白色和圆锥抽中概率加倍。
+CONES = [c + "圆锥" for c in COLORS]
+WHITES = ["白" + s for s in SHAPES]
+LYING = [c + s for s in ("圆柱", "圆锥") for c in COLORS]
+TRAIN = [("全部16块", 16, 8, []), ("散放", 5, 10, []), ("散放", 10, 8, []), ("紧贴+侧躺", 8, 10, []),
+         ("圆锥专项：4个圆锥朝向各不同", 6, 10, CONES),
+         ("白色专项：白块放中间、分开", 6, 10, WHITES),
+         ("侧躺专项：圆柱圆锥都躺下", 6, 8, []),
+         ("手/遥控器在底角", 6, 4, []), ("空盘", 0, 2, []), ("空盘+手/遥控器在底角", 0, 2, []),
+         ("换光照", 8, 8, [])]
+WEIGHT = {b: (2 if b in CONES or b in WHITES else 1) for b in BLOCKS}
 
 
 def plan(session, seed, spec, light_last=False):
     rng = random.Random(seed)
     deck = []
-    items = [(scene, n) for scene, n, k in spec for _ in range(k)]
+    spec = [t if len(t) == 4 else t + ([],) for t in spec]
+    items = [(scene, n, must) for scene, n, k, must in spec for _ in range(k)]
     rng.shuffle(items)
     if light_last:   # 评估集把换光照的几张放到最后，先拍完顶灯的
         items.sort(key=lambda x: "换光照" in x[0])
     rows = []
-    for i, (scene, n) in enumerate(items, 1):
-        chosen = []
+    for i, (scene, n, must) in enumerate(items, 1):
+        pool = LYING if scene.startswith("侧躺专项") else BLOCKS
+        chosen = list(must)
         while len(chosen) < n:
+            if session != "eval_s03":   # 训练集按权重抽，不重复；评估集保持原抽法（已拍完，不能变）
+                cand = [x for x in (pool if len(chosen) < 4 else BLOCKS) if x not in chosen]
+                chosen.append(rng.choices(cand, [WEIGHT[x] for x in cand])[0]); continue
             if not deck:
                 deck = BLOCKS[:]; rng.shuffle(deck)
             b = deck.pop()
