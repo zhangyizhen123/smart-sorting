@@ -15,7 +15,7 @@ import block_detect as bd
 import calib_math as cm
 from stm32_link import LinkError
 
-LIFT_MIN_US = 1300           # 和 calib_points 相同的保守窗口；LIFT CAL 拟合 ok 后改用拟合范围
+LIFT_MIN_US = 1100           # 12-05 用户实测 1300 还没降到底，下限改 1100；LIFT CAL 拟合 ok 后改用拟合范围
 LIFT_MAX_US = 1700
 SLEW_US_PER_MS = 2           # 固件 SV_SLEW：每毫秒最多变 2 us
 GRIP_OPEN_US = 1900
