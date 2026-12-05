@@ -336,8 +336,8 @@ def main():
             pass
     try:
         link.servo(1, 0)
-        if not ops.st["lim"]:
-            link.command("LM1", timeout_ms=1000)
+        link.command("SL,%d,%d,%d,%d" % wo.DEFAULT_LIMITS_10, timeout_ms=1000)   # 退出恢复固件默认限位
+        link.command("LM1", timeout_ms=1000)
     except Exception:
         pass
     link.stop = True

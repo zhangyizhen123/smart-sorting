@@ -28,6 +28,9 @@ TAP_RADIUS = 24
 JOG_MAX_10 = 200             # 网页每次点动最多 20 mm
 JOG_SETTLE_MS = 120
 LIFT_NUDGE_MAX = 100
+DEFAULT_LIMITS_10 = (0, 1930, -500, 900)   # 固件默认软限位 X 0~193、Y -50~90 mm
+FREE_LIMIT_10 = 3000                         # 固件关掉软限位后的范围 ±300 mm
+MIN_LIMIT_SPAN_10 = 200
 BC_GRID = 4                  # 放块标定 4x4 = 16 点
 BC_MIN_SPAN_10 = 300         # 两个角至少相距 30 mm
 BC_SETTLE_MS = 500           # 放下/夹起后等块和夹爪稳定
@@ -113,7 +116,7 @@ class Ops:
 
     # ------------------------------------------------------------ 串口小工具
     def init(self):
-        for c in ("EN", "MD", "LM1"):
+        for c in ("EN", "MD", "SL,%d,%d,%d,%d" % self.limits(), "LM1"):
             try:
                 self.link.command(c, timeout_ms=1000)
             except LinkError as e:
@@ -135,7 +138,61 @@ class Ops:
         self.sleep_ms(int(abs(us - cur) / SLEW_US_PER_MS) + 150)   # 等舵机按斜坡走到位
         self.st["lift"] = us
 
+    # ------------------------------------------------------------ XY 限位（12-05 用户要求可在网页上自己设）
+    def limits(self):
+        lim = self.d.get("user_limits")
+        return tuple(int(v) for v in lim) if lim else DEFAULT_LIMITS_10
+
+    def limits_text(self):
+        a, b, c, e = self.limits()
+        return "X %.1f~%.1f、Y %.1f~%.1f mm" % (a / 10.0, b / 10.0, c / 10.0, e / 10.0)
+
+    def check_xy(self, x10, y10):
+        """软限位开着时，在应用层先拦一道（固件 SL 是第二道）。"""
+        if not self.st["lim"]:
+            return
+        xlo, xhi, ylo, yhi = self.limits()
+        if not (xlo <= x10 <= xhi and ylo <= y10 <= yhi):
+            raise OpError("(%.1f, %.1f) mm 超出限位 %s" % (x10 / 10.0, y10 / 10.0, self.limits_text()))
+
+    def check_route(self, pts):
+        """放块/试走全程开软限位：出发前把每个点都按限位查一遍，免得走到一半才停。"""
+        xlo, xhi, ylo, yhi = self.limits()
+        for x10, y10 in pts:
+            if not (xlo <= x10 <= xhi and ylo <= y10 <= yhi):
+                raise OpError("(%.1f, %.1f) mm 超出限位 %s，先改角点/停靠点或限位"
+                              % (x10 / 10.0, y10 / 10.0, self.limits_text()))
+
+    def op_limit(self, which=None, values=None, reset=False):
+        lim = list(self.limits())
+        if reset:
+            lim = list(DEFAULT_LIMITS_10)
+        elif which is not None:
+            idx = {"xmin": 0, "xmax": 1, "ymin": 2, "ymax": 3}.get(which)
+            if idx is None:
+                raise OpError("which 只能是 xmin/xmax/ymin/ymax")
+            p = self.pos()
+            lim[idx] = p[0] if idx < 2 else p[1]
+        elif values is not None:
+            try:
+                lim = [int(round(float(v) * 10)) for v in values]
+            except (TypeError, ValueError):
+                raise OpError("限位要填 4 个数字（mm）")
+            if len(lim) != 4:
+                raise OpError("限位要填 4 个数字（mm）")
+        else:
+            raise OpError("limit 需要 which、values 或 reset")
+        if any(abs(v) > FREE_LIMIT_10 for v in lim):
+            raise OpError("限位不能超出 ±300 mm")
+        if lim[1] - lim[0] < MIN_LIMIT_SPAN_10 or lim[3] - lim[2] < MIN_LIMIT_SPAN_10:
+            raise OpError("最小值要比最大值至少小 20 mm")
+        self.link.command("SL,%d,%d,%d,%d" % tuple(lim), timeout_ms=1000)
+        self.d["user_limits"] = None if tuple(lim) == DEFAULT_LIMITS_10 else lim
+        self.save()
+        self.hint("限位已设为 %s%s" % (self.limits_text(), "" if self.st["lim"] else "（软限位现在是关的，打开后生效）"))
+
     def go_safe_then(self, x10, y10):
+        self.check_xy(x10, y10)
         if self.d["lift_safe_us"] is None:
             raise OpError("先记录安全高度（SAFE）")
         self.set_lift(self.d["lift_safe_us"])
@@ -155,11 +212,18 @@ class Ops:
         d10 = int(d10)
         if d10 == 0 or abs(d10) > JOG_MAX_10:
             raise OpError("每次点动 0.1~%d mm" % (JOG_MAX_10 // 10))
+        p = self.pos()
+        if self.st["lim"]:
+            nx, ny = (p[0] + d10, p[1]) if axis == "X" else (p[0], p[1] + d10)
+            try:
+                self.check_xy(nx, ny)
+            except OpError as e:
+                raise OpError("%s（要越过请先关软限位，慢慢点）" % e)
         try:
             self.link.jog(axis, d10)
         except LinkError as e:
             if "ERR" in str(e) and self.st["lim"]:
-                raise OpError("超出软限位 X 0~193、Y -50~90 mm（要越过请先关软限位，慢慢点）")
+                raise OpError("超出软限位 %s（要越过请先关软限位，慢慢点）" % self.limits_text())
             raise
         self.sleep_ms(JOG_SETTLE_MS)
         self.link.query_pos()
@@ -188,7 +252,7 @@ class Ops:
     def op_lim(self, on):
         self.link.command("LM1" if on else "LM0", timeout_ms=1000)
         self.st["lim"] = bool(on)
-        self.hint("软限位已开：X 0~193、Y -50~90 mm" if on else "软限位已关（±300 mm）：没有限位开关，慢慢点！")
+        self.hint(("软限位已开：%s" % self.limits_text()) if on else "软限位已关（±300 mm）：没有限位开关，慢慢点！")
 
     def op_zero(self):
         self.link.command("ZH", timeout_ms=1000)
@@ -375,6 +439,7 @@ class Ops:
         grid = self.bc_grid()
         if self.st["grip"] != GRIP_CLOSE_US:
             raise OpError("先把 40 mm 正方体放进夹爪正中，按「闭合」夹住")
+        self.check_route(list(grid) + [(d["park_x10"], d["park_y10"])])
         if not self.st["lim"]:
             self.op_lim(True)            # 放块标定全程开软限位
         self.bc.update({"state": "running", "i": 0, "n": len(grid), "results": [], "msg": "开始"})
@@ -391,6 +456,7 @@ class Ops:
         self.bc_grid()                    # 检查两个角
         c0, c1 = self.bc["corners"]
         route = [(c0[0], c0[1]), (c1[0], c0[1]), (c1[0], c1[1]), (c0[0], c1[1])]
+        self.check_route(route + [(d["park_x10"], d["park_y10"])])
         if not self.st["lim"]:
             self.op_lim(True)
         self.bc.update({"state": "running", "i": 0, "n": len(route) + 1, "msg": "试走"})
@@ -519,7 +585,7 @@ class Ops:
         self.hint("放块标定完成：留一误差 %.1f mm（最大 %.1f），剔除 %s" % (
             d["fit"]["loo_rms_mm"], d["fit"]["loo_max_mm"], dropped or "无"))
 
-    OPS = {"jog": op_jog, "lift": op_lift, "grip": op_grip, "lim": op_lim, "zero": op_zero,
+    OPS = {"jog": op_jog, "lift": op_lift, "grip": op_grip, "lim": op_lim, "limit": op_limit, "zero": op_zero,
            "park": op_park, "drop": op_drop, "safe": op_safe, "pick": op_pick,
            "rec": op_rec, "tap": op_tap, "confirm": op_confirm, "cancel": op_cancel,
            "undo": op_undo, "test": op_test, "go_park": op_park_now,
@@ -551,6 +617,7 @@ class Ops:
             "lift": st["lift"], "lift_lo": st["lift_lo"], "lift_hi": st["lift_hi"],
             "rec_lift_max": self.rec_lift_max(),
             "grip": st["grip"], "lim": st["lim"], "hint": st["hint"],
+            "limits": [v / 10.0 for v in self.limits()], "user_limits": bool(d.get("user_limits")),
             "pending": st["pending"] is not None, "photo_seq": st["photo_seq"],
             "tap": st["tap"], "refined": st["refined"], "test": st["test"],
             "park": None if d["park_x10"] is None else [d["park_x10"] / 10.0, d["park_y10"] / 10.0],

@@ -52,6 +52,9 @@ def limits_for(calib, extra=()):
 
     Returns None when the firmware default already covers them (then LM1 is enough).
     """
+    if calib.get("user_limits"):          # 12-05：网页标定里用户自己设的 XY 限位优先
+        out = tuple(int(v) for v in calib["user_limits"])
+        return None if out == DEFAULT_LIMITS else out
     pts = list(extra)
     for kx, ky in (("park_x10", "park_y10"), ("drop_x10", "drop_y10")):
         if calib.get(kx) is not None:

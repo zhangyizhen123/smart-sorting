@@ -87,6 +87,10 @@ class LogicTest(unittest.TestCase):
         cal["drop_x10"] = 500
         cal["park_x10"] = 1800
         self.assertIsNone(self.pl.limits_for(cal))
+        cal["user_limits"] = [50, 1805, -400, 850]                  # 网页里用户设的限位优先
+        self.assertEqual(self.pl.limits_for(cal), (50, 1805, -400, 850))
+        cal["user_limits"] = [0, 1930, -500, 900]
+        self.assertIsNone(self.pl.limits_for(cal))
 
     def test_pick_plan_travels_high_and_lowers_only_over_target(self):
         cal = {"lift_safe_us": 1600, "lift_pick_us": 1350, "drop_x10": 50, "drop_y10": 60,
