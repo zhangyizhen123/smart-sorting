@@ -12,12 +12,19 @@ import time
 from display_map import item_name, pic_id
 
 TERM = b"\xff\xff\xff"
-SCREEN_UART = ("/dev/ttyS4", 115200)      # MaixCAM 2 UART4：A21=TX、A22=RX
+# MaixCAM 2 UART4：A21=TX、A22=RX。屏出厂波特率 9600（2026-12-05 实测 TJC4827T150_011N 只在 9600 应答），
+# 工程里不要改 bauds，保持 9600；发一次约 60 字节 ≈ 70 ms，够用。
+SCREEN_UART = ("/dev/ttyS4", 9600)
 
 
 def open_maix_uart():
     """板上打开 UART4（A21/A22）。ttyS0 留给 STM32，不要动。"""
     from maix import uart, pinmap, err
+    try:  # maix 通信协议库会自动占用 UART4 并吞掉屏的应答（2026-12-05 实测），关掉它。待上板验证
+        from maix import comm
+        comm.set_comm_method("none")
+    except Exception:
+        pass
     err.check_raise(pinmap.set_pin_function("A21", "UART4_TX"), "A21")
     err.check_raise(pinmap.set_pin_function("A22", "UART4_RX"), "A22")
     return uart.UART(SCREEN_UART[0], SCREEN_UART[1])
