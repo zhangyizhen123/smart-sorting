@@ -30,7 +30,12 @@ table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid #333;pa
    <button data-op='lift' data-a='{"to":"top"}'>升到顶</button><button data-op='lift' data-a='{"to":"bottom"}'>降到底</button>
    <button data-op='lift' data-a='{"delta":10}'>+10µs</button><button data-op='lift' data-a='{"delta":-10}'>−10µs</button><br>
    <button data-op='grip' data-a='{"open":true}'>张开</button><button data-op='grip' data-a='{"open":false}'>闭合</button></fieldset>
-  <fieldset><legend>标定点</legend>
+  <fieldset><legend>放块标定（推荐）</legend>
+   夹爪夹一个 40 mm 正方体，天车走 4×4 网格自动放块、拍照、找块中心。<br>
+   <button data-op='bc_corner' data-a='{"idx":0}'>角 1</button><button data-op='bc_corner' data-a='{"idx":1}'>角 2</button>
+   <button data-op='bc_start' class="on">开始</button><button data-op='bc_pause'>暂停/继续</button><button data-op='bc_stop' class="warn">停止</button>
+   <div id="bc"></div><img id="bcimg" style="width:100%;display:none" alt="最近一张放块照片"></fieldset>
+  <fieldset><legend>对点标定（后备）</legend>
    <button data-op='rec'>记录点（先降到圆点上）</button><br>
    <button data-op='confirm' class="on">确认</button><button data-op='cancel'>放弃</button><button data-op='undo' class="warn">撤销末点</button>
    <div id="fit"></div><table id="pts"></table></fieldset>
@@ -42,7 +47,7 @@ table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid #333;pa
 <script>
 const K=new URLSearchParams(location.search).get('k')||'';
 const $=id=>document.getElementById(id);
-let S=null,testMode=false,busy=false,armed=null,photoSeq=-1;
+let S=null,testMode=false,busy=false,armed=null,photoSeq=-1,bcN=0;
 async function op(name,args){
   if(busy)return null; busy=true;
   try{const r=await fetch('/op?k='+K,{method:'POST',body:JSON.stringify({op:name,args:args||{}})});
@@ -57,12 +62,15 @@ function show(s){S=s;const p=s.pos;
   const f=s.fit; $('fit').innerHTML=f?`留一误差 <b class="${f.loo_max_mm<=2?'ok':'bad'}">${f.loo_rms_mm} mm（最大 ${f.loo_max_mm}）</b>，拟合 ${f.fit_rms_mm}`:`点数 ${s.points.length}（满 6 个算误差）`;
   $('pts').innerHTML='<tr><th>#</th><th>X</th><th>Y</th><th>µs</th><th>留一</th></tr>'+s.points.map(q=>`<tr><td>${q.id}</td><td>${q.x.toFixed(1)}</td><td>${q.y.toFixed(1)}</td><td>${q.lift_us}</td><td class="${q.loo_mm>2?'bad':''}">${q.loo_mm??''}</td></tr>`).join('');
   $('rec').textContent=`停靠 ${s.park||'-'}  投放 ${s.drop||'-'}  安全 ${s.safe_us??'-'}  抓取 ${s.pick_us??'-'}`;
+  const b=s.bc;$('bc').textContent=`角1 ${b.corners[0]||'-'}  角2 ${b.corners[1]||'-'}  状态 ${b.state} ${b.i}/${b.n} ${b.msg||''}`+(s.method==='block40'?'（当前标定来自放块）':'');
+  if(b.results.length&&b.results.length!==bcN){bcN=b.results.length;$('bcimg').style.display='block';$('bcimg').src='/bc.jpg?k='+K+'&n='+bcN}
   if(s.pending&&s.photo_seq!==photoSeq){photoSeq=s.photo_seq;$('img').src='/photo.jpg?k='+K+'&s='+photoSeq}
   draw()}
 function draw(){const c=$('ov'),im=$('img');c.width=im.clientWidth;c.height=im.clientHeight;if(!S)return;
   const k=c.width/S.camera[0],g=c.getContext('2d');
   const cross=(p,col,t)=>{if(!p)return;g.strokeStyle=col;g.lineWidth=2;const x=p[0]*k,y=p[1]*k;g.beginPath();g.moveTo(x-9,y);g.lineTo(x+9,y);g.moveTo(x,y-9);g.lineTo(x,y+9);g.stroke();if(t){g.fillStyle=col;g.fillText(t,x+6,y-6)}};
   S.points.forEach(q=>cross(q.px,'#3f3',String(q.id)));
+  S.bc.results.forEach(r=>cross(r.px,'#f0f','B'+r.id));
   if(S.pending){cross(S.tap,'#f33');cross(S.refined,'#39f')}
   if(S.test&&!S.pending)cross(S.test.px,'#fc3','测')}
 async function loop(){ if(!(S&&S.pending)){const im=new Image();im.onload=()=>{if(!(S&&S.pending)){$('img').src=im.src;}};im.src='/live.jpg?k='+K+'&t='+Date.now()}
