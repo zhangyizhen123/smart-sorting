@@ -258,6 +258,25 @@ class BlockCalTest(unittest.TestCase):
         self.assertIn(6, o.d["fit"]["dropped"])
         self.assertLess(o.d["fit"]["loo_max_mm"], 1.5)
 
+    def test_dry_run_visits_corners_then_park_without_releasing(self):
+        clock = Clock()
+        dev = BlockWorld(1350)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        link = Stm32Link(dev, clock.now, clock.sleep, start_thread=False)
+        dev.link = link
+        o = wo.Ops(link, lambda: BlockPhoto(None), tmp.name, sleep_ms=clock.sleep)
+        o.init()
+        o.d.update({"park_x10": 1900, "park_y10": 800, "lift_safe_us": 1700, "lift_pick_us": 1350})
+        o.bc["corners"] = [[300, -300], [1600, 700]]
+        o.run("bc_dry", {})
+        while o.bc_tick():
+            pass
+        gx = [c for c in dev.sent if c.startswith("GX,")]
+        self.assertEqual(gx, ["GX,300,-300", "GX,1600,-300", "GX,1600,700", "GX,300,700", "GX,1900,800"])
+        self.assertFalse([c for c in dev.sent if c.startswith("SP3,")])
+        self.assertEqual(o.bc["state"], "idle")
+
     def test_stop_lifts_to_safe(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

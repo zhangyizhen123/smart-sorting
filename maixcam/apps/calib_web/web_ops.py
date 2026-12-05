@@ -381,6 +381,31 @@ class Ops:
         self.bc_gen = self._bc_run(grid)
         self.hint("放块标定开始：共 %d 点" % len(grid))
 
+    def op_bc_dry(self):
+        """试走：安全高度下依次走放块区域 4 个角再回停靠点，不放块，让人先看会不会碰框架。"""
+        if self.bc["state"] in ("running", "paused"):
+            raise OpError("放块标定已经在进行")
+        d = self.d
+        if d["park_x10"] is None or d["lift_safe_us"] is None:
+            raise OpError("先记录停靠点和安全高度")
+        self.bc_grid()                    # 检查两个角
+        c0, c1 = self.bc["corners"]
+        route = [(c0[0], c0[1]), (c1[0], c0[1]), (c1[0], c1[1]), (c0[0], c1[1])]
+        if not self.st["lim"]:
+            self.op_lim(True)
+        self.bc.update({"state": "running", "i": 0, "n": len(route) + 1, "msg": "试走"})
+        self.bc_gen = self._bc_dry(route)
+        self.hint("试走开始：安全高度下走 4 个角再回停靠点，不放块。发现要碰框架就按停止，紧急时直接断 24 V")
+
+    def _bc_dry(self, route):
+        park = (self.d["park_x10"], self.d["park_y10"])
+        for i, (x10, y10) in enumerate(route + [park]):
+            self.bc["i"] = i + 1
+            self.go_safe_then(x10, y10)
+            yield "试走 %d/%d%s" % (i + 1, len(route) + 1, "（停靠点）" if i == len(route) else "")
+        self.bc["state"] = "idle"
+        self.hint("试走完成：没碰框架就可以按「开始」")
+
     def op_bc_pause(self):
         if self.bc["state"] == "running":
             self.bc["state"] = "paused"
@@ -498,7 +523,7 @@ class Ops:
            "park": op_park, "drop": op_drop, "safe": op_safe, "pick": op_pick,
            "rec": op_rec, "tap": op_tap, "confirm": op_confirm, "cancel": op_cancel,
            "undo": op_undo, "test": op_test, "go_park": op_park_now,
-           "bc_corner": op_bc_corner, "bc_start": op_bc_start, "bc_pause": op_bc_pause, "bc_stop": op_bc_stop}
+           "bc_corner": op_bc_corner, "bc_start": op_bc_start, "bc_dry": op_bc_dry, "bc_pause": op_bc_pause, "bc_stop": op_bc_stop}
 
     def run(self, name, args):
         fn = self.OPS.get(name)
