@@ -359,6 +359,7 @@ def main():
         link.write("SP1,0")
         link.command("SL,%d,%d,%d,%d" % pl.DEFAULT_LIMITS, timeout_ms=1000)
         link.command("LM1", timeout_ms=1000)
+        link.command("AT", timeout_ms=1000)   # 12-06：退出后没人发心跳，原固件 3 s 后给驱动器发 0xFC 刹车（驱动器显示异常/欠压）；切到 AT 模式不触发断联停机，下个 app 启动发 EN、MD 恢复
     except Exception:
         pass
     link.stop = True
