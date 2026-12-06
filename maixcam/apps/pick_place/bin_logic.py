@@ -1,0 +1,84 @@
+"""转台分盒逻辑（纯 Python，无 maix 依赖，PC 上可单测）。
+
+储物盒随底部转台转动，夹爪固定在投放孔上方放料。流程：夹到物块、升到安全高度后，
+先 TS<n> 把对应盒子转到投放孔下并确认到位，再走到投放孔张开夹爪。
+
+- 类别键 = (形状, 颜色)；正四面体按圆锥处理（第一次验收的形状只有 4 种）。
+- 盒号 1–6 按首次出现顺序动态分配（R-04/R-10），同类永远进同一个盒子；第 7 类不抓。
+- 每盒最多 4 件（比赛规则），满了就跳过该类物块，不混放。
+- 盒号 -> 转盘格位：slot = (盒号 - 1 + bin_slot_offset) % 6。ZH 时正对投放孔的那一格
+  就是格 0；bin_slot_offset 是「格 0 里放的是几号盒」的偏移，由 machine_calib.json 提供，
+  默认 0（1 号盒在格 0）。实物布置与此不符时只改这个偏移，不改代码。
+- 固件 TS 永远只朝正方向转：每次转的角度 = ((目标格 - 当前格) mod 6) * 60°。
+"""
+
+N_BINS = 6
+BIN_CAPACITY = 4
+DEG_PER_SLOT = 60
+# 15 rpm 巡航（固件 TT_RPM）：每格约 0.67 s，另有两段式贴近与余量；超时按此估
+TURN_MS_PER_SLOT = 700
+
+SHAPE_ALIAS = {"tetrahedron": "cone"}      # 2026-12-06：正四面体按圆锥处理
+
+
+def class_key(shape, color):
+    shape = str(shape).strip().lower()
+    return (SHAPE_ALIAS.get(shape, shape), str(color).strip().lower())
+
+
+def slot_for_bin(bin_no, offset=0):
+    if not 1 <= bin_no <= N_BINS:
+        raise ValueError("bin must be 1..%d" % N_BINS)
+    return (bin_no - 1 + int(offset)) % N_BINS
+
+
+def turn_slots(cur, target):
+    """固件只朝正方向转：需要正转的格数（0..5）。"""
+    return (int(target) - int(cur)) % N_BINS
+
+
+def turn_timeout_ms(cur, target, margin_ms=3000):
+    return turn_slots(cur, target) * TURN_MS_PER_SLOT + margin_ms
+
+
+class BinBook:
+    """类别 -> 盒号分配与每盒计数。"""
+
+    def __init__(self, offset=0, capacity=BIN_CAPACITY):
+        self.offset = int(offset)
+        self.capacity = capacity
+        self.bins = {}        # class_key -> bin_no
+        self.counts = {}      # bin_no -> n
+
+    def lookup(self, shape, color):
+        """返回 (盒号, 原因)。盒号为 None 时不应抓取：'full' 或 'no_bin'（第 7 类）。
+        不改变状态；成功投放后再调 commit。"""
+        key = class_key(shape, color)
+        b = self.bins.get(key)
+        if b is None:
+            if len(self.bins) >= N_BINS:
+                return None, "no_bin"
+            b = len(self.bins) + 1
+        if self.counts.get(b, 0) >= self.capacity:
+            return None, "full"
+        return b, "ok"
+
+    def commit(self, shape, color):
+        """确认投放成功后记账；返回盒号。"""
+        b, why = self.lookup(shape, color)
+        if b is None:
+            raise ValueError("cannot commit: %s" % why)
+        self.bins[class_key(shape, color)] = b
+        self.counts[b] = self.counts.get(b, 0) + 1
+        return b
+
+    def slot(self, bin_no):
+        return slot_for_bin(bin_no, self.offset)
+
+    def reset(self):
+        self.bins.clear()
+        self.counts.clear()
+
+    def snapshot(self):
+        return {"bins": {"%s/%s" % k: v for k, v in self.bins.items()},
+                "counts": dict(self.counts)}

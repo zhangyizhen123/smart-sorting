@@ -25,6 +25,7 @@ import traceback
 
 from maix import app, camera, display, image, pinmap, time, touchscreen, uart
 
+import bin_logic as bl
 import pick_logic as pl
 from stm32_link import LinkError, Stm32Link
 
@@ -174,7 +175,12 @@ def main():
                 wait_reply("GX,%d,%d" % (s[1], s[2]), ("DONE",), MOVE_TIMEOUT_MS)
                 wait_ms(MOVE_SETTLE_MS)
             elif kind == "turn":
-                wait_reply("TS%d" % s[1], ("DONE", "OK"), TURN_TIMEOUT_MS)
+                cur = link.pos[2] if link.pos else 0
+                wait_reply("TS%d" % s[1], ("DONE", "OK"), max(TURN_TIMEOUT_MS, bl.turn_timeout_ms(cur, s[1])))
+                # 到位确认：PS 回读固件记账的格位，不一致就不开夹爪（不投放）
+                got = link.query_pos()
+                if got is None or got[2] != s[1]:
+                    raise LinkError("turntable slot %s != %d" % (got[2] if got else None, s[1]))
             elif kind == "wait":
                 wait_ms(s[1])
 
