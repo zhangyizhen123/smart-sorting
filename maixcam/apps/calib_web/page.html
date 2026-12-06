@@ -25,7 +25,7 @@ table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid #333;pa
    步长 <select id="step"><option value="5">0.5 mm</option><option value="20" selected>2 mm</option><option value="100">10 mm</option></select><br>
    <button data-jog="X,-1">X−</button><button data-jog="X,1">X+</button>
    <button data-jog="Y,-1">Y−</button><button data-jog="Y,1">Y+</button><br>
-   <button id="lim">软限位</button><button id="zero" class="warn">设零点</button></fieldset>
+   <button id="lim">软限位</button><button id="zero" class="warn">设零点</button><button id="home">回零点</button></fieldset>
   <fieldset><legend>XY 限位</legend>
    <div id="limtxt"></div>
    点动到边界后按：<button data-op='limit' data-a='{"which":"xmin"}'>记为 X最小</button><button data-op='limit' data-a='{"which":"xmax"}'>记为 X最大</button>
@@ -108,6 +108,7 @@ document.querySelectorAll('[data-jog]').forEach(b=>{let held=false;
 $('limset').onclick=()=>op('limit',{values:['lx0','lx1','ly0','ly1'].map(id=>$(id).value)});
 $('lim').onclick=()=>op('lim',{on:!(S&&S.lim)});
 $('zero').onclick=()=>{if(confirm('夹爪已经对准零点标记了吗？设零点后之前记的点都要按新零点重做。'))op('zero')};
+$('home').onclick=()=>{if(confirm('先升到安全高度，再走到零点 (0, 0)。路上没有东西挡着吗？'))op('go_home')};
 $('test').onclick=()=>{testMode=!testMode;$('test').className=testMode?'on':''};
 function review(id){rv=id;const src='/bcp.jpg?k='+K+'&id='+id+'&t='+Date.now();$('img').src=src;rvImg=new Image();rvImg.onload=drawMag;rvImg.src=src;$('mag').style.display='inline-block';$('mode').textContent='回看第 '+id+' 张放块照片：点块顶面中心';if(S)show(S)}
 function curPt(){if(!S||rv===null)return null;const r=S.bc.results.find(q=>q.id===rv);return r?(r.px||r.auto_px):null}
