@@ -16,7 +16,7 @@
        - 每次抓/推之前在停靠点等画面连续 1 s 不变（最多 5 s），球、圆柱滚停了再拍
        - 挨在一起的块先用腐蚀分开；只抓两指开合方向（默认沿 X，machine_calib.json
          finger_axis 可改）上没有别的块的，离投放孔近的优先。画面：绿=可抓，黄=两指方向有块，红=连成一片
-       - 没有能抓的：合拢夹爪降到低处（指尖约 4 mm），在 8 个方向里挑一个把一块推开约 30 mm
+       - （PUSH_ENABLED，12-06 起默认关：抓不了的直接跳过）没有能抓的：合拢夹爪降到低处（指尖约 4 mm），在 8 个方向里挑一个把一块推开约 30 mm
          （优先推完就能直接抓的方向）；推头落点在前景图上必须是空地、路上不先碰别的块、
          不出标定点围成的范围和天车限位；同一处最多推 2 次，一轮最多 6 次
        - 目标超出天车限位 3 mm 内贴着限位抓，再远跳过；抓不了也推不了时存 stuck_*.jpg/json 备查
@@ -65,6 +65,7 @@ AUTO_MAX = 40                        # 抓取和推开合计
 SETTLE_MS = 1000                     # 画面连续这么久不变才算停稳（球、圆柱被碰后会滚）
 SETTLE_STEP_MS = 150
 SETTLE_TIMEOUT_MS = 5000             # 超过还在动就不抓，提示
+PUSH_ENABLED = False                 # 合拢夹爪推开挤在一起的块：12-06 用户实测太鸡肋，先关掉（代码保留），抓不了的直接跳过
 ABORT_POLL = True                    # 动作中也读触屏，点 EXIT 立即中止（桌面测试里关掉）
 
 _ticks = getattr(time, "ticks_ms", None)
@@ -269,7 +270,9 @@ def main():
             log("stuck dump fail", e)
 
     def do_push(blobs):
-        """没有能直接抓的块：挑一处用合拢的夹爪推开。推不了返回 False。"""
+        """没有能直接抓的块：挑一处用合拢的夹爪推开。推不了（或推开功能关着）返回 False。"""
+        if not PUSH_ENABLED:
+            return False
         push = pl.plan_push(calib, blobs, st.get("occ"), st["pushed"], lim())
         if push is None:
             return False
