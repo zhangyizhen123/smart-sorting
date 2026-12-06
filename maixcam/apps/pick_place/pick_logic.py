@@ -86,7 +86,8 @@ def in_limits(lim, x10, y10):
 
 
 # ---------------------------------------------------------------- detection
-def detect_blobs(bg, cur, w, h, scale=1, thr=45, min_area=12, max_area=None, ignore=None, split=False):
+def detect_blobs(bg, cur, w, h, scale=1, thr=45, min_area=12, max_area=None, ignore=None, split=False,
+                 mask_out=None):
     """Find objects that differ from the empty-tray background.
 
     ``bg`` / ``cur`` are RGB888 bytes of the same small frame (w x h).  A pixel is
@@ -98,6 +99,7 @@ def detect_blobs(bg, cur, w, h, scale=1, thr=45, min_area=12, max_area=None, ign
     ``ignore`` is an optional (x, y, w, h) rectangle in small-frame pixels to skip.
     ``split``: 挨在一起的块（连成一片的区域）用腐蚀找「核」再按最近核分开，
     分出来的每块带 ``group``（同一片区域的编号）。分不开的保持一块。
+    ``mask_out``：传一个 dict 进来，会放进前景图 ``mask``（非 0 = 和背景不同）供推开时查空地。
     """
     n = w * h
     if len(bg) < n * 3 or len(cur) < n * 3:
@@ -115,6 +117,8 @@ def detect_blobs(bg, cur, w, h, scale=1, thr=45, min_area=12, max_area=None, ign
         for yy in range(max(0, iy), min(h, iy + ih)):
             for xx in range(max(0, ix), min(w, ix + iw)):
                 mask[yy * w + xx] = 0
+    if mask_out is not None:
+        mask_out.update(mask=mask, w=w, h=h, scale=scale)
     blobs = []
     group = 0
     for start in range(n):
@@ -361,7 +365,7 @@ CLUSTER_RATIO = 1.7        # 长轴/短轴超过它也当成几块并排（长�
 MISS_SKIP_MM = 15.0        # 这一轮 AUTO 里夹失败过的位置附近不再硬夹
 # 推开（12-06：比赛时不能用手分开，挨在一起的块用合拢的夹爪在低处推开一小段）
 PUSHER_R_MM = 10.0         # 合拢夹爪当推头，按半径 10 mm 的圆算
-PUSH_MM = 25.0             # 把物块推开的距离（推头碰到物块后再走这么远）
+PUSH_MM = 30.0             # 把物块推开的距离（推头碰到物块后再走这么远）
 PUSH_STEP_MM = 6.0         # 分几小段走，慢一点，球、圆柱不容易被弹飞
 PUSH_TIP_MM = 4.0          # 推的时候指尖离托盘高度
 PUSH_GAP_MM = 3.0          # 推头落下的位置离最近物块至少空这么多
@@ -459,7 +463,19 @@ def annotate_clearance(calib, blobs, rigid=()):
     return blobs
 
 
-def choose_pick(calib, blobs, missed=(), rigid=()):
+LIMIT_CLAMP_MM = 3.0       # 目标超出天车限位不到这么多：贴着限位抓（两指能吃下）；再多就跳过
+
+
+def clamp_to_limits(lim, x10, y10):
+    """在限位内返回 (x10, y10)；超出不到 LIMIT_CLAMP_MM 就贴到限位上；再远返回 None。"""
+    xlo, xhi, ylo, yhi = lim or DEFAULT_LIMITS
+    cx, cy = min(max(x10, xlo), xhi), min(max(y10, ylo), yhi)
+    if math.hypot(cx - x10, cy - y10) > LIMIT_CLAMP_MM * 10:
+        return None
+    return cx, cy
+
+
+def choose_pick(calib, blobs, missed=(), rigid=(), lim=None):
     """挑下一个要抓的块：两指方向上没有别的块、不是几块连成一片的；离投放孔近的优先
     （12-06 用户：夹着块走的路上会碰到别的块，先清靠近投放孔的）。没记录投放孔时大的优先。
     夹失败过的位置附近跳过。返回 (blob 或 None, 被跳过的块数)。"""
@@ -468,7 +484,9 @@ def choose_pick(calib, blobs, missed=(), rigid=()):
     for b in blobs:
         m = b.get("m10") or pixel_to_machine10(calib, b["cx"], b["cy"])
         near_miss = any(math.hypot(m[0] - x, m[1] - y) / 10.0 < MISS_SKIP_MM for x, y in missed)
-        if b["isolated"] and not near_miss:
+        reach = clamp_to_limits(lim, m[0], m[1]) if lim is not None else m
+        b["reachable"] = reach is not None
+        if b["isolated"] and not near_miss and reach is not None:
             ok.append(b)
         else:
             skipped += 1
@@ -494,51 +512,93 @@ def _in_box(box, p, margin):
     return box[0] - margin <= p[0] <= box[1] + margin and box[2] - margin <= p[1] <= box[3] + margin
 
 
-def plan_push(calib, blobs, pushed=()):
-    """没有能直接抓的块时，挑一处推开。返回 dict(start, end, target, n, score) 或 None（mm）。
+class Occupancy:
+    """托盘平面上某处有没有东西：查背景差分的前景图（比用圆近似各块准，碎块、长条都对）。"""
 
-    - 连成一片分不开的：沿长轴走到一端（约一个块的位置），垂直长轴把那一端推出去；
-    - 分开了但两指方向被邻块挡住的：垂直于「它到挡它的块」的方向推，侧向错开。
-    推头落点必须是空地（离所有块 >= PUSH_GAP_MM），推完物块不出托盘范围，
-    朝空地多的一边推；同一处最多推 2 次。都不行就返回 None（跳过）。
+    def __init__(self, calib, mask_info):
+        self.inv = cm._inv(tuple(fit_matrix(calib)))
+        self.mask = mask_info["mask"]
+        self.w, self.h, self.scale = mask_info["w"], mask_info["h"], mask_info["scale"]
+
+    def hit(self, x, y):
+        px, py = cm.project(self.inv, (x, y))
+        i, j = int(px / self.scale), int(py / self.scale)
+        if not (0 <= i < self.w and 0 <= j < self.h):
+            return False
+        return self.mask[j * self.w + i] != 0
+
+    def free(self, c, r, step=2.0):
+        k = int(r / step)
+        for a in range(-k, k + 1):
+            for b in range(-k, k + 1):
+                if (a * a + b * b) * step * step <= r * r and self.hit(c[0] + a * step, c[1] + b * step):
+                    return False
+        return True
+
+    def edge(self, p, d, limit=90.0):
+        """从 p 沿方向 d 走，到第一次离开前景的距离（mm）。"""
+        t = 0.0
+        while t < limit and self.hit(p[0] + d[0] * t, p[1] + d[1] * t):
+            t += 1.0
+        return t
+
+
+def _seg_dist(q, a, b):
+    """点 q 到线段 ab 的距离。"""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / L2))
+    return math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy)
+
+
+PUSH_DIRS = 8              # 每处试 8 个方向（每 45 度）
+
+
+def plan_push(calib, blobs, occ, pushed=(), lim=None):
+    """没有能直接抓的块时，挑一处推开。返回 dict(start, end, contact, n, target, score) 或 None（mm）。
+
+    对每个抓不了的块（连成一片的取两端和中间三处，其余取中心）试 8 个方向：
+    推头落点 = 从接触点逆着推的方向走出前景、再让开推头半径和空隙，前景图上这一圈必须是空的；
+    推头碰到物块后再走 PUSH_MM。落点和终点都在天车限位内、推完不出托盘范围（标定点围成的框），
+    推过去不顶到别的块上；挑推完周围空地最多的。同一处最多推 2 次。都不行返回 None（跳过）。
     """
     box = tray_box(calib)
-    if box is None:
+    if box is None or occ is None:
         return None
     if blobs and "shape" not in blobs[0]:
         annotate_clearance(calib, blobs)
+    axis = finger_axis(calib)
     best = None
     for ti, t in enumerate(blobs):
         if t["isolated"]:
             continue
         sh = t["shape"]
         c = sh["c"]
+        contacts = [c]
         if t["cluster"]:
             u = sh["u"]
-            half_len = math.sqrt(3.0) * sh["s1"]
-            half_w = math.sqrt(3.0) * sh["s2"]
-            step = max(0.0, half_len - min(half_w, 20.0))
-            contacts = [((c[0] + k * u[0] * step, c[1] + k * u[1] * step), half_w) for k in (1, -1)]
-        else:
-            o = blobs[t["blocked_by"][0]]
-            du = (c[0] - o["mm"][0], c[1] - o["mm"][1])
-            L = math.hypot(*du) or 1.0
-            u = (du[0] / L, du[1] / L)
-            contacts = [(c, t["d_mm"] / 2.0)]
-        for p, r_c in contacts:
+            step = max(0.0, math.sqrt(3.0) * sh["s1"] - 15.0)
+            contacts += [(c[0] + k * u[0] * step, c[1] + k * u[1] * step) for k in (1, -1)]
+        for p in contacts:
             if sum(1 for q in pushed if math.hypot(p[0] - q[0], p[1] - q[1]) < PUSH_REPEAT_MM) >= 2:
                 continue
-            for sgn in (1, -1):
-                n = (-u[1] * sgn, u[0] * sgn)
-                s = (p[0] - n[0] * (r_c + PUSHER_R_MM + PUSH_GAP_MM), p[1] - n[1] * (r_c + PUSHER_R_MM + PUSH_GAP_MM))
-                # 推头碰到物块后再走 PUSH_MM，物块被推开约 PUSH_MM
-                back = r_c + PUSHER_R_MM - PUSH_MM
-                e = (p[0] - n[0] * back, p[1] - n[1] * back)
+            for di in range(PUSH_DIRS):
+                ang = 2 * math.pi * di / PUSH_DIRS
+                n = (math.cos(ang), math.sin(ang))
+                r_e = occ.edge(p, (-n[0], -n[1]))
+                back = r_e + PUSHER_R_MM + PUSH_GAP_MM
+                s = (p[0] - n[0] * back, p[1] - n[1] * back)
+                e = (p[0] + n[0] * (PUSH_MM - r_e - PUSHER_R_MM), p[1] + n[1] * (PUSH_MM - r_e - PUSHER_R_MM))
                 moved = (p[0] + n[0] * PUSH_MM, p[1] + n[1] * PUSH_MM)
                 if not _in_box(box, s, TRAY_MARGIN_MM) or not _in_box(box, moved, TRAY_MARGIN_MM):
                     continue
-                # 目标自己按上面的几何已经让开了（圆近似对长条太粗），只查别的块
-                if any(math.hypot(s[0] - o["mm"][0], s[1] - o["mm"][1]) < o["d_mm"] / 2.0 + PUSHER_R_MM + PUSH_GAP_MM
+                if lim is not None and not (in_limits(lim, int(s[0] * 10), int(s[1] * 10))
+                                            and in_limits(lim, int(e[0] * 10), int(e[1] * 10))):
+                    continue
+                if not occ.free(s, PUSHER_R_MM + PUSH_GAP_MM):
+                    continue
+                # 推头从落点到接触点之间不能先碰到别的块（否则是把别的块往目标上推）
+                if any(_seg_dist(o["mm"], s, p) < o["d_mm"] / 2.0 * 0.8 + PUSHER_R_MM * 0.5
                        for oi, o in enumerate(blobs) if oi != ti):
                     continue
                 # 推完那一块周围空出多少（离别的块、离托盘边），越大越好
@@ -548,8 +608,18 @@ def plan_push(calib, blobs, pushed=()):
                         free = min(free, math.hypot(moved[0] - o["mm"][0], moved[1] - o["mm"][1]) - o["d_mm"] / 2.0)
                 if free < PUSH_GAP_MM:
                     continue                    # 推过去会顶到别的块上，没用
-                if best is None or free > best["score"]:
-                    best = {"start": s, "end": e, "contact": p, "n": n, "target": ti, "score": free}
+                score = free
+                if not t["cluster"] and p is c:
+                    # 推完这块两指方向上就没有别的块了（它和邻块都能直接抓）-> 优先
+                    r_t = t["d_mm"] / 2.0
+                    r_in = min(r_t, FINGER_OPEN_MM / 2.0 - 5.0)
+                    if not any(_circle_hits_fingers(moved, r_in, axis, o["mm"], o["d_mm"] / 2.0)
+                               or _circle_hits_fingers(o["mm"], min(o["d_mm"] / 2.0, FINGER_OPEN_MM / 2.0 - 5.0),
+                                                       axis, moved, r_t)
+                               for oi, o in enumerate(blobs) if oi != ti):
+                        score += 100.0
+                if best is None or score > best["score"]:
+                    best = {"start": s, "end": e, "contact": p, "n": n, "target": ti, "score": score}
     return best
 
 

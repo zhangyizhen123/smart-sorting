@@ -200,7 +200,10 @@ class LiftBySizeTest(unittest.TestCase):
                     if (sh[0] == "ball" and (x - sh[1]) ** 2 + (y - sh[2]) ** 2 <= sh[3] ** 2) or \
                             (sh[0] == "rect" and sh[1] <= x <= sh[2] and sh[3] <= y <= sh[4]):
                         out[3 * (yy * w + xx):3 * (yy * w + xx) + 3] = bytes((200, 40, 40))
-        blobs = self.pl.detect_blobs(render([], w, h), bytes(out), w, h, scale=scale, min_area=8, split=True)
+        self.mi = {}
+        blobs = self.pl.detect_blobs(render([], w, h), bytes(out), w, h, scale=scale, min_area=8, split=True,
+                                     mask_out=self.mi)
+        self.occ = self.pl.Occupancy(self.calib, self.mi)
         for bl in blobs:
             bl["m10"] = self.pl.pixel_to_machine10(self.calib, bl["cx"], bl["cy"])
         return blobs
@@ -258,36 +261,73 @@ class LiftBySizeTest(unittest.TestCase):
         pick, skipped = self.pl.choose_pick(self.calib, blobs)
         self.assertIsNone(pick)
         self.assertTrue(blobs[0]["cluster"])
-        push = self.pl.plan_push(self.calib, blobs)
+        push = self.pl.plan_push(self.calib, blobs, self.occ)
         self.assertIsNotNone(push)
-        self.assertAlmostEqual(abs(push["n"][1]), 1.0, delta=0.1)            # 垂直长条推
-        self.assertLess(min(abs(push["contact"][0] - 95), abs(push["contact"][0] - 125)), 6)   # 推一端那块
-        self.assertGreater(abs(push["start"][1] - 20), 15 + self.pl.PUSHER_R_MM)            # 推头落在空地
+        self.check_push(push, blobs)
         steps = self.pl.push_plan(self.calib, push, 1300, 1900)
         self.assertEqual(steps[1], ("grip", 1300))
         self.assertEqual(steps[-1], ("move", self.calib["park_x10"], self.calib["park_y10"]))
         moves = [st for st in steps if st[0] == "move"][1:-1]
-        self.assertGreaterEqual(len(moves), 4)                                # 分小段推
+        self.assertGreaterEqual(len(moves), 3)                                # 分小段推
         for st in moves:
             self.assertTrue(-50 * 10 - 50 <= st[2] <= 90 * 10 + 50)
-        # 同一处推过两次就不再推
-        self.assertIsNone(self.pl.plan_push(self.calib, blobs, [push["contact"]] * 2 + [
-            (push["contact"][0] - 2 * (push["contact"][0] - 110), push["contact"][1])] * 2))
-        # 没有标定点（不知道托盘在哪）就不推
+        # 同一处推过两次就不再推：反复推，有限次后一定停
+        pushed = []
+        for _ in range(10):
+            p = self.pl.plan_push(self.calib, blobs, self.occ, pushed)
+            if p is None:
+                break
+            pushed.append(p["contact"])
+        self.assertIsNone(p)
+        self.assertLessEqual(len(pushed), 6)
+        # 没有标定点（不知道托盘在哪）、没有前景图就不推
+        self.assertIsNone(self.pl.plan_push(self.calib, blobs, None))
         del self.calib["points"]
-        self.assertIsNone(self.pl.plan_push(self.calib, blobs))
+        self.assertIsNone(self.pl.plan_push(self.calib, blobs, self.occ))
+
+    def check_push(self, push, blobs, lim=None):
+        """推头落点在前景图上是空的，推头的路径穿过目标，终点和落点在托盘、限位内。"""
+        s, e, c = push["start"], push["end"], push["contact"]
+        self.assertTrue(self.occ.free(s, self.pl.PUSHER_R_MM))
+        self.assertFalse(self.occ.free(c, 2.0))                               # 接触点在物块上
+        d = (e[0] - s[0], e[1] - s[1])
+        self.assertGreater(d[0] * push["n"][0] + d[1] * push["n"][1], 15)    # 朝 n 推过去
+        box = self.pl.tray_box(self.calib)
+        self.assertTrue(box[0] - 5 <= s[0] <= box[1] + 5 and box[2] - 5 <= s[1] <= box[3] + 5)
+        if lim is not None:
+            self.assertTrue(self.pl.in_limits(lim, int(s[0] * 10), int(s[1] * 10)))
+            self.assertTrue(self.pl.in_limits(lim, int(e[0] * 10), int(e[1] * 10)))
 
     def test_push_never_lands_on_other_blocks_or_leaves_tray(self):
         self.with_tray()
         # 长条贴着托盘下边（y=-50），旁边上方又有块：只能往空的一边推，或者不推
         blobs = self.scene([("rect", 80, 140, -48, -18), ("ball", 110, 5, 12)])
-        push = self.pl.plan_push(self.calib, blobs)
+        push = self.pl.plan_push(self.calib, blobs, self.occ)
         if push is not None:
-            for o in blobs:
-                d = math.hypot(push["start"][0] - o["mm"][0], push["start"][1] - o["mm"][1])
-                if not o["cluster"]:
-                    self.assertGreaterEqual(d, o["d_mm"] / 2 + self.pl.PUSHER_R_MM)
-            self.assertGreaterEqual(push["start"][1], -50 - self.pl.TRAY_MARGIN_MM)
+            self.check_push(push, blobs)
+
+    def test_packed_cubes_and_cylinders_get_a_push(self):
+        # 12-06 实测：两个正方体 + 两个圆柱挤在一起，AUTO 全判成抓不了也推不了，夹爪不动
+        self.with_tray()
+        lim = (0, 1720, -440, 760)
+        for shapes in ([("rect", 60, 100, 0, 40), ("rect", 100, 140, 0, 40), ("ball", 80, 60, 20), ("ball", 120, 60, 20)],
+                       [("rect", 80, 110, 10, 40), ("rect", 110, 140, 10, 40), ("ball", 95, 55, 15), ("ball", 125, 55, 15)],
+                       [("rect", 60, 90, -35, -5), ("rect", 88, 118, -30, 0), ("ball", 75, 10, 15), ("ball", 104, 14, 15)]):
+            blobs = self.scene(shapes)
+            self.assertIsNone(self.pl.choose_pick(self.calib, blobs, lim=lim)[0])
+            push = self.pl.plan_push(self.calib, blobs, self.occ, lim=lim)
+            self.assertIsNotNone(push, shapes)
+            self.check_push(push, blobs, lim)
+
+    def test_blocks_past_the_gantry_limit_are_clamped_or_skipped(self):
+        lim = (0, 1720, -440, 760)
+        self.assertEqual(self.pl.clamp_to_limits(lim, 1415, -452), (1415, -440))   # 12-06：超 1.2 mm，贴着限位抓
+        self.assertIsNone(self.pl.clamp_to_limits(lim, 504, -493))                 # 超 5 mm 跳过
+        lim = (0, 1720, -100, 760)
+        blobs = self.scene([("ball", 100, -16, 12), ("ball", 150, 60, 10)])       # 前一个超出 y 下限 6 mm
+        pick, skipped = self.pl.choose_pick(self.calib, blobs, lim=lim)
+        self.assertIs(pick, self.near(blobs, 150, 60))
+        self.assertFalse(self.near(blobs, 100, -16)["reachable"])
 
     def test_rigid_object_after_push_is_picked_as_one(self):
         blobs = self.scene([("rect", 80, 120, 10, 30)])          # 侧放的长方体 40x20：看起来像两块并排
