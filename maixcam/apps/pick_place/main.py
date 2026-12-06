@@ -60,6 +60,7 @@ GRIP_OPEN_US = 1900
 GRIP_CLOSE_US = 1300
 SLEW_US_PER_MS = 2                   # 固件舵机斜坡: 每毫秒最多 2 us
 HEART_MS = 1000                      # MD 模式 3 s 无指令自动停机
+DRAW_MS = 100                        # 屏幕持续刷新间隔（抓放与移动过程中照常显示实时画面）
 MOVE_TIMEOUT_MS = 15000
 TURN_TIMEOUT_MS = 8000
 MOVE_SETTLE_MS = 300                 # GX 回 DONE 后再等: 固件等待时间没算加减速，防止下一条叠在没走完的运动上
@@ -68,9 +69,9 @@ MIN_AREA = 10                        # 小图像素；25% 档 10 mm 物块约 40
 TAP_SNAP_PX = 40                     # 点到物块附近这么远内就抓物块中心
 VERIFY_PX = 30                       # 回停靠点后原位置附近仍有物块 -> 判为没抓到
 AUTO_MAX = 40                        # 抓取和推开合计
-SETTLE_MS = 1000                     # 画面连续这么久不变才算停稳（球、圆柱被碰后会滚）
-SETTLE_STEP_MS = 150
-SETTLE_TIMEOUT_MS = 5000             # 超过还在动就不抓，提示
+SETTLE_MS = 450                      # 画面连续这么久不变才算停稳（球、圆柱被碰后会滚）
+SETTLE_STEP_MS = 100
+SETTLE_TIMEOUT_MS = 3000             # 超过还在动就不抓，提示
 PUSH_ENABLED = False                 # 合拢夹爪推开挤在一起的块：12-06 用户实测太鸡肋，先关掉（代码保留），抓不了的直接跳过
 ABORT_POLL = True                    # 动作中也读触屏，点 EXIT 立即中止（桌面测试里关掉）
 
@@ -103,7 +104,7 @@ def small_bytes(img):
     return img.resize(SMALL_W, SMALL_H).to_bytes()
 
 
-def fresh_frame(cam, n=4):
+def fresh_frame(cam, n=2):
     img = None
     for _ in range(n):
         img = cam.read()
@@ -127,8 +128,9 @@ def main():
     time.sleep_ms(300)
     os.makedirs(OUT_DIR, exist_ok=True)
 
-    st = {"hint": "", "blobs": [], "bg": None, "slot": None, "lift": None,
-          "busy": False, "last_beat": 0, "lim": None, "ready": False, "auto": False,
+    st = {"hint": "", "blobs": [], "bg": None, "slot": None, "lift": None, "grip": None,
+          "busy": False, "last_beat": 0, "last_draw": -1000, "last_scan": None,
+          "lim": None, "ready": False, "auto": False,
           "result": "", "grip_open": GRIP_OPEN_US, "pushed": [], "rigid": [], "last_push": None,
           "model": None, "labels": [], "book": None}
     B_EXIT = (W - 96, 4, 90, 36)
@@ -151,16 +153,28 @@ def main():
         x, y, pressed = ts.read()
         return pressed and hit(x, y, B_EXIT)
 
+    def pump_display(frame=None, force=False):
+        n = now_ms()
+        if not force and n - st["last_draw"] < DRAW_MS:
+            return
+        if frame is None:
+            frame = cam.read()
+        if frame is None:
+            return
+        st["last_draw"] = n
+        disp.show(draw(W, H, st, frame, B_EXIT, STRIP, NAMES))
+
     def wait_ms(ms):
         t0 = now_ms()
         while now_ms() - t0 < ms:
             beat()
+            pump_display()
             if exit_pressed():
                 raise Abort()
             time.sleep_ms(20)
 
     def wait_reply(cmd, expect, timeout_ms):
-        """发指令并等应答，等待期间照常发心跳（GX 走长距离会超过 3 s）。"""
+        """发指令并等应答，等待期间照常发心跳（GX 走长距离会超过 3 s）并刷新实时画面。"""
         link.poll()
         link.write(cmd)
         st["last_beat"] = now_ms()
@@ -172,15 +186,25 @@ def main():
                 if line in expect:
                     return line
             beat()
+            pump_display()
             time.sleep_ms(10)
         raise LinkError("%s -> timeout" % cmd)
 
     def set_lift(us):
         us = int(us)
-        cur = st["lift"] if st["lift"] is not None else us
+        cur = st["lift"]
         wait_reply("SP2,%d" % us, ("OK",), 1000)
         st["lift"] = us
-        wait_ms(int(abs(us - cur) / SLEW_US_PER_MS) + 150)
+        if cur is None or abs(us - cur) > 5:
+            wait_ms(150 if cur is None else int(abs(us - cur) / SLEW_US_PER_MS) + 120)
+
+    def set_grip(us):
+        us = int(us)
+        cur = st["grip"]
+        wait_reply("SP3,%d" % us, ("OK",), 1000)
+        st["grip"] = us
+        if cur is None or abs(us - cur) > 5:
+            wait_ms(220)
 
     def run(steps):
         for s in steps:
@@ -189,8 +213,7 @@ def main():
             if kind == "lift":
                 set_lift(s[1])
             elif kind == "grip":
-                wait_reply("SP3,%d" % s[1], ("OK",), 1000)
-                wait_ms(300)
+                set_grip(s[1])
             elif kind == "move":
                 if not pl.in_limits(st["lim"], s[1], s[2]):
                     raise LinkError("target (%.1f, %.1f) mm outside limits" % (s[1] / 10.0, s[2] / 10.0))
@@ -252,6 +275,7 @@ def main():
         pl.annotate_clearance(calib, blobs, st["rigid"])
         st["blobs"] = blobs
         check_last_push(blobs)
+        pump_display(force=True)
         return blobs
 
     def check_last_push(blobs):
@@ -367,9 +391,11 @@ def main():
         finally:
             st["busy"] = False
         ok = None
+        st["last_scan"] = None
         if st["model"] is not None or st["bg"] is not None:
-            wait_settled()                   # 等被碰动的块停稳再回拍确认
+            settled = wait_settled()         # 等被碰动的块停稳再回拍确认
             left = scan()
+            st["last_scan"] = left if settled else None
             ok = pl.nearest_blob(left, px, py, VERIFY_PX) is None
             if ok and blob is not None and blob.get("cluster") and st.get("occ") is not None:
                 if math.hypot(px - blob["cx"], py - blob["cy"]) > VERIFY_PX * 0.5:
@@ -444,6 +470,8 @@ def main():
             sv = link.query_sv()
             if sv and sv[1]:
                 st["lift"] = sv[1]
+            if sv and len(sv) > 2 and sv[2]:
+                st["grip"] = sv[2]
             z = zero_state()
             if z is True:
                 go_ready()
@@ -458,7 +486,6 @@ def main():
         hint("init failed: %s" % e)
 
     was = False
-    last_draw = 0
     while not app.need_exit():
         frame = cam.read()
         x, y, pressed = ts.read()
@@ -508,16 +535,21 @@ def main():
                                 dump_stuck(blobs, "pick1")
                 elif name == "AUTO":
                     # 只抓两指下得去的块；没有就推开一处再拍（推开关闭时走分级兜底抓）；夹失败过的位置这一轮不再硬夹；
-                    # 每次抓/推前等画面停稳。比赛时不能用手分开物块（12-06 用户）
+                    # 每次抓/推前等画面停稳（上一轮确认刚等停稳并扫描过的结果直接复用）。比赛时不能用手分开物块（12-06 用户）
                     n_ok = n_miss = n_push = 0
                     missed = []
                     st["pushed"], st["rigid"], st["last_push"] = [], [], None
                     why = ""
+                    cached_blobs = None
                     for _ in range(AUTO_MAX):
-                        if not wait_settled():
-                            why = "tray still moving"
-                            break
-                        blobs = scan()
+                        if cached_blobs is not None:
+                            blobs = cached_blobs
+                            cached_blobs = None
+                        else:
+                            if not wait_settled():
+                                why = "tray still moving"
+                                break
+                            blobs = scan()
                         if not blobs:
                             break
                         b, skipped = pl.choose_pick(calib, blobs, missed, st["rigid"], lim(), accept=accept_for_slot)
@@ -525,6 +557,7 @@ def main():
                             px, py = b["cx"], b["cy"]
                         elif n_push < pl.PUSH_MAX and do_push(blobs):
                             n_push += 1
+                            cached_blobs = None
                             continue
                         else:
                             fb, fpx, fpy, why_fb = pl.choose_fallback_pick(
@@ -536,13 +569,17 @@ def main():
                                 break
                             b, px, py = fb, fpx, fpy
                             log("fallback pick", why_fb, round(px, 1), round(py, 1))
-                        if pick_at(px, py, b) is False:
+                        res = pick_at(px, py, b)
+                        if res is None:
+                            break
+                        if res is False:
                             n_miss += 1
                             missed.append(st.get("last_tgt") or b["m10"])
                             if n_miss >= 3:
                                 break
                         else:
                             n_ok += 1
+                        cached_blobs = st.get("last_scan")
                     hint("AUTO done: %d picked, %d missed, %d pushes %s" % (n_ok, n_miss, n_push, why))
                 elif name == "SLOT":
                     if st["slot"] is None:
@@ -578,9 +615,7 @@ def main():
             safe_stop()
 
         beat()
-        if now_ms() - last_draw > 100:
-            last_draw = now_ms()
-            disp.show(draw(W, H, st, frame, B_EXIT, STRIP, NAMES))
+        pump_display(frame)
         time.sleep_ms(15)
 
     try:

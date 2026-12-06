@@ -445,12 +445,12 @@ def pick_plan(calib, target10, grip_open, grip_close, slot=None, pick_us=None):
     safe = calib["lift_safe_us"]
     pick = calib["lift_pick_us"] if pick_us is None else pick_us
     steps = [("lift", safe), ("grip", grip_open), ("move", target10[0], target10[1]),
-             ("lift", pick), ("wait", 250), ("grip", grip_close), ("wait", 400),
+             ("lift", pick), ("wait", 100), ("grip", grip_close), ("wait", 200),
              ("lift", safe)]
     if slot is not None:
         steps.append(("turn", int(slot)))
     steps += [("move", calib["drop_x10"], calib["drop_y10"]), ("grip", grip_open),
-              ("wait", 400), ("move", calib["park_x10"], calib["park_y10"])]
+              ("wait", 200), ("move", calib["park_x10"], calib["park_y10"])]
     return steps
 
 

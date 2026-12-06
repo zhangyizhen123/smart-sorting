@@ -585,9 +585,14 @@ def install_fake_maix(world, script):
     def load(path):
         return FakeImage(world, blocks=json.loads(Path(path).read_text()))
 
+    world.shows = 0
+
+    def show(_img):
+        world.shows += 1
+
     maix.app = types.SimpleNamespace(need_exit=lambda: world.exit)
     maix.display = types.SimpleNamespace(Display=lambda: types.SimpleNamespace(
-        width=lambda: W, height=lambda: H, show=lambda img: None))
+        width=lambda: W, height=lambda: H, show=show))
     maix.touchscreen = types.SimpleNamespace(TouchScreen=Touch)
     maix.camera = types.SimpleNamespace(Camera=lambda w, h: types.SimpleNamespace(read=lambda: FakeImage(world)))
     maix.uart = types.SimpleNamespace(UART=Uart)
@@ -807,6 +812,22 @@ class AppSmokeTest(unittest.TestCase):
         self.assertEqual({r["shape"] for r in recs}, {"cylinder", "cone"})
         self.assertEqual({r["raw_shape"] for r in recs}, {"cylinder", "tetrahedron"})
         self.assertEqual({r["bin"] for r in recs}, {1, 2})
+
+    def test_display_refreshes_continuously_and_skips_double_settle_in_auto(self):
+        w = self.world
+        shows_before_auto = []
+        script = [strip(0),
+                  lambda: (self.add_block(60, 10, 24, (210, 40, 40)),
+                           self.add_block(130, 50, 24, (40, 80, 200)),
+                           shows_before_auto.append(w.shows)),
+                  strip(3)]
+        app = self.run_app(script)
+        log = Path(app.LOG).read_text(encoding="utf-8")
+        self.assertEqual(w.blocks, [], log[-2000:])
+        self.assertEqual(len(w.dropped), 2)
+        self.assertGreaterEqual(w.shows - shows_before_auto[0], 10)
+        settled_count = sum(1 for line in log.splitlines() if " settled " in line)
+        self.assertEqual(settled_count, 3, log[-2000:])
 
     def test_string_literals_are_ascii(self):
         import ast
