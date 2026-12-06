@@ -12,6 +12,13 @@
     3. 点画面上的物块（或任意位置）-> 夹爪过去、降到抓取高度、夹住、抬起、
        移到投放孔松开、回停靠点拍照确认物块已被取走
        PICK1 抓最大的那个；AUTO 连续抓到托盘为空（任意时刻点 EXIT 停下）
+     AUTO/PICK1 的选块（12-06，比赛时不能用手分开物块）：
+       - 每次抓/推之前在停靠点等画面连续 1 s 不变（最多 5 s），球、圆柱滚停了再拍
+       - 挨在一起的块先用腐蚀分开；只抓两指开合方向（默认沿 X，machine_calib.json
+         finger_axis 可改）上没有别的块的，大的优先。画面：绿=可抓，黄=两指方向有块，红=连成一片
+       - 没有能抓的：合拢夹爪降到低处（指尖约 4 mm），垂直于粘连方向把一块推开约 25 mm，
+         推头落点必须是空地、推完不出标定点围成的范围；同一处最多推 2 次，一轮最多 6 次
+       - 推过一次形状不变的长条当一整块（侧放的长方体）；都不行就跳过；夹空的位置本轮不再夹
     4. SLOT 选投放前转盘转到几号格（- 表示不转）
 
   每次抓取记录在 /root/sorting/pick/picks.jsonl。
@@ -50,7 +57,7 @@ DIFF_THR = 45
 MIN_AREA = 10                        # 小图像素；25% 档 10 mm 物块约 40~60
 TAP_SNAP_PX = 40                     # 点到物块附近这么远内就抓物块中心
 VERIFY_PX = 30                       # 回停靠点后原位置附近仍有物块 -> 判为没抓到
-AUTO_MAX = 30
+AUTO_MAX = 40                        # 抓取和推开合计
 SETTLE_MS = 1000                     # 画面连续这么久不变才算停稳（球、圆柱被碰后会滚）
 SETTLE_STEP_MS = 150
 SETTLE_TIMEOUT_MS = 5000             # 超过还在动就不抓，提示
@@ -111,7 +118,7 @@ def main():
 
     st = {"hint": "", "blobs": [], "bg": None, "slot": None, "lift": None,
           "busy": False, "last_beat": 0, "lim": None, "ready": False, "auto": False,
-          "result": ""}
+          "result": "", "pushed": [], "rigid": [], "last_push": None}
     B_EXIT = (W - 96, 4, 90, 36)
     STRIP = grid_row(H - 50, 44, 5, W)
     NAMES = ("BG", "SCAN", "PICK1", "AUTO", "SLOT")
@@ -198,13 +205,53 @@ def main():
             raise LinkError("tap BG first (empty tray)")
         img = fresh_frame(cam)
         blobs = pl.detect_blobs(st["bg"], small_bytes(img), SMALL_W, SMALL_H,
-                                scale=CAM_W // SMALL_W, thr=DIFF_THR, min_area=MIN_AREA)
+                                scale=CAM_W // SMALL_W, thr=DIFF_THR, min_area=MIN_AREA, split=True)
         for b in blobs:
             b["color"] = pl.color_name(b["rgb"])
             b["m10"] = pl.pixel_to_machine10(calib, b["cx"], b["cy"])
-        pl.annotate_clearance(calib, blobs)
+        pl.annotate_clearance(calib, blobs, st["rigid"])
         st["blobs"] = blobs
+        check_last_push(blobs)
         return blobs
+
+    def check_last_push(blobs):
+        """推过一片分不开的长条后，第一次重拍：若它整体挪过去、形状没变，就是一整块
+        （如侧放的长方体），记下来以后当一块抓。"""
+        lp, st["last_push"] = st["last_push"], None
+        if lp is None or not blobs or not lp["target"]["cluster"]:
+            return
+        t, push = lp["target"], lp["push"]
+        exp = (t["mm"][0] + push["n"][0] * pl.PUSH_MM / 2, t["mm"][1] + push["n"][1] * pl.PUSH_MM / 2)
+        if "shape" not in blobs[0]:
+            pl.annotate_clearance(calib, blobs, st["rigid"])
+        near = min(blobs, key=lambda b: (b["mm"][0] - exp[0]) ** 2 + (b["mm"][1] - exp[1]) ** 2)
+        if (near["mm"][0] - exp[0]) ** 2 + (near["mm"][1] - exp[1]) ** 2 < 30.0 ** 2 and pl.same_object(t, near):
+            st["rigid"].append(near["mm"])
+            log("rigid", [round(v, 1) for v in near["mm"]])
+            pl.annotate_clearance(calib, blobs, st["rigid"])
+
+    def do_push(blobs):
+        """没有能直接抓的块：挑一处用合拢的夹爪推开。推不了返回 False。"""
+        push = pl.plan_push(calib, blobs, st["pushed"])
+        if push is None:
+            return False
+        t = blobs[push["target"]]
+        hint("push %s (%.0f, %.0f) mm apart" % ("group" if t["cluster"] else "block", push["contact"][0], push["contact"][1]))
+        st["busy"] = True
+        try:
+            run(pl.push_plan(calib, push, GRIP_CLOSE_US, GRIP_OPEN_US))
+        finally:
+            st["busy"] = False
+        st["pushed"].append(push["contact"])
+        st["last_push"] = {"target": t, "push": push}
+        rec = {"t_ms": now_ms(), "push": {k: [round(v, 1) for v in push[k]] for k in ("start", "end", "contact")},
+               "cluster": t["cluster"], "score": round(push["score"], 1)}
+        try:
+            with open(PICKS_LOG, "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec) + "\n")
+        except Exception as e:
+            log("picks log fail", e)
+        return True
 
     def wait_settled():
         """在停靠点连续拍小图，相邻两帧几乎不变并持续 SETTLE_MS 才返回 True；超时返回 False。"""
@@ -328,6 +375,7 @@ def main():
                     img.save(BG_PATH)
                     st["bg"] = small_bytes(img)
                     st["blobs"] = []
+                    st["pushed"], st["rigid"], st["last_push"] = [], [], None
                     hint("background saved - put blocks, tap SCAN")
                 elif name == "SCAN":
                     hint("%d objects" % len(scan()))
@@ -336,17 +384,21 @@ def main():
                         hint("tray still moving - wait, then PICK1 again")
                     else:
                         blobs = scan()
-                        b, skipped = pl.choose_pick(calib, blobs)
+                        b, skipped = pl.choose_pick(calib, blobs, (), st["rigid"])
                         if b is not None:
                             pick_at(b["cx"], b["cy"], b)
-                        elif blobs:
-                            hint("%d blocks too close/stacked - separate them, or tap one" % skipped)
-                        else:
+                        elif not blobs:
                             hint("nothing to pick")
+                        elif do_push(blobs):
+                            hint("pushed blocks apart - tap PICK1 again")
+                        else:
+                            hint("%d blocks: no safe grip or push - skipped" % skipped)
                 elif name == "AUTO":
-                    # 只抓孤立的块；夹失败过的位置这一轮不再硬夹；每次抓前等画面停稳
-                    n_ok = n_miss = 0
+                    # 只抓两指下得去的块；没有就推开一处再拍；夹失败过的位置这一轮不再硬夹；
+                    # 每次抓/推前等画面停稳。比赛时不能用手分开物块（12-06 用户）
+                    n_ok = n_miss = n_push = 0
                     missed = []
+                    st["pushed"], st["rigid"], st["last_push"] = [], [], None
                     why = ""
                     for _ in range(AUTO_MAX):
                         if not wait_settled():
@@ -355,9 +407,12 @@ def main():
                         blobs = scan()
                         if not blobs:
                             break
-                        b, skipped = pl.choose_pick(calib, blobs, missed)
+                        b, skipped = pl.choose_pick(calib, blobs, missed, st["rigid"])
                         if b is None:
-                            why = "%d left: too close/stacked or missed - separate them" % skipped
+                            if n_push < pl.PUSH_MAX and do_push(blobs):
+                                n_push += 1
+                                continue
+                            why = "%d left: no safe grip/push, skipped" % skipped
                             break
                         if pick_at(b["cx"], b["cy"], b) is False:
                             n_miss += 1
@@ -366,7 +421,7 @@ def main():
                                 break
                         else:
                             n_ok += 1
-                    hint("AUTO done: %d picked, %d missed %s" % (n_ok, n_miss, why))
+                    hint("AUTO done: %d picked, %d missed, %d pushes %s" % (n_ok, n_miss, n_push, why))
                 elif name == "SLOT":
                     st["slot"] = 0 if st["slot"] is None else (None if st["slot"] >= 5 else st["slot"] + 1)
                 elif y < STRIP[0][1]:
@@ -414,7 +469,8 @@ def draw(W, H, st, frame, B_EXIT, STRIP, NAMES):
     sx, sy = W / CAM_W, H / CAM_H
     for i, b in enumerate(st["blobs"]):
         bx, by, bw, bh = b["bbox"]
-        col = green if b.get("isolated", True) else red     # 红 = 挨得太近/叠在一起，AUTO 不抓
+        # 绿 = 可以直接抓；黄 = 两指方向有别的块；红 = 几块连成一片没分开（AUTO 会先推开）
+        col = green if b.get("isolated", True) else (red if b.get("cluster") else yellow)
         canvas.draw_rect(int(bx * sx), int(by * sy), int(bw * sx), int(bh * sy), col, 1)
         canvas.draw_cross(int(b["cx"] * sx), int(b["cy"] * sy), col, 8, 2)
         canvas.draw_string(int(bx * sx), max(0, int(by * sy) - 14), "%d %s" % (i + 1, b["color"]), col, 1)
