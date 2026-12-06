@@ -140,6 +140,7 @@ class Ops:
             self.link.query_pos()
         except LinkError as e:
             self.hint("STM32 没有应答，检查串口：%s" % e)
+        self.bc_load()
 
     def set_lift(self, us):
         us = max(self.st["lift_lo"], min(self.st["lift_hi"], int(us)))
@@ -439,6 +440,64 @@ class Ops:
         corners = [pts[0], pts[n - 1], pts[-1], pts[-n]] if n % 2 == 0 else [pts[0], pts[n - 1], pts[-n], pts[-1]]
         return corners + [p for p in pts if p not in corners]
 
+    # ---- 人在照片上标点：自动找块只做预填，可以回看、改点，再重新拟合
+    def bc_save(self):
+        try:
+            os.makedirs(self.out_dir, exist_ok=True)
+            tmp = self.out_dir + "/bc_session.json.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"corners": self.bc["corners"], "results": self.bc["results"]}, f, ensure_ascii=False)
+            os.replace(tmp, self.out_dir + "/bc_session.json")
+        except Exception as e:
+            self.log("bc save fail", e)
+
+    def bc_load(self):
+        try:
+            with open(self.out_dir + "/bc_session.json", encoding="utf-8") as f:
+                j = json.load(f)
+        except Exception:
+            return
+        res = j.get("results") or []
+        if res:
+            self.bc.update({"results": res, "state": "loaded", "i": len(res), "n": len(res),
+                            "msg": "上次放块标定的 %d 张照片：可以回看改点、重新拟合" % len(res)})
+
+    def _bc_point(self, id):
+        for r in self.bc["results"]:
+            if r["id"] == int(id):
+                return r
+        raise OpError("没有第 %s 点" % id)
+
+    def op_bc_mark(self, id, x, y):
+        r = self._bc_point(id)
+        if r.get("problem") and r["problem"] != "没找到块":
+            raise OpError("第 %d 点放下时滑得太多（%s），不参与标定" % (r["id"], r["problem"]))
+        x, y = float(x), float(y)
+        if not (0 <= x < self.cam_w and 0 <= y < self.cam_h):
+            raise OpError("点在照片外")
+        if r.get("grab_px") is not None and not r.get("retried"):
+            r["grab_px"] = [x, y]        # 夹回时用的也是这张照片
+        r["px"] = [round(x, 2), round(y, 2)]
+        r["manual"] = True
+        self.bc_save()
+        self.hint("第 %d 点已改为 (%.1f, %.1f)；都改完按「重新拟合」" % (r["id"], x, y))
+
+    def op_bc_auto(self, id):
+        r = self._bc_point(id)
+        if r.get("auto_px") is None:
+            raise OpError("第 %d 点没有自动结果" % r["id"])
+        self.op_bc_mark(r["id"], *r["auto_px"])
+        r["manual"] = False
+        self.bc_save()
+
+    def op_bc_refit(self):
+        if self.bc["state"] in ("running", "paused"):
+            raise OpError("放块标定还在进行：走完或停止后再重新拟合")
+        if not self.bc["results"]:
+            raise OpError("还没有放块照片")
+        self._bc_fit()
+        self.bc_save()
+
     def op_bc_start(self):
         if self.bc["state"] in ("running", "paused"):
             raise OpError("放块标定已经在进行")
@@ -556,8 +615,11 @@ class Ops:
                 r = {"id": i + 1, "x10": x10, "y10": y10, "photo": path,
                      "px": None if res is None else [round(res[0], 2), round(res[1], 2)],
                      "area": None if res is None else res[2]}
+                r["auto_px"] = r["px"]
                 target, problem = self.bc_regrip_target(r)
+                r["problem"] = problem
                 self.bc["results"].append(r)
+                self.bc_save()
                 self.log("bc point", i + 1, x10, y10, res, "regrip", target, problem)
                 if problem:
                     r["px"] = None               # 这一点不参与拟合
@@ -580,9 +642,11 @@ class Ops:
                     if target is None:
                         continue                 # 人已经把块放进夹爪并闭合（regrip=None → 下一点偏心为 0）
                     r["grab_px"] = [res2[0], res2[1]]
+                    r["retried"] = True
                 else:
                     r["grab_px"] = r["px"]
                 r["regrip"] = list(target)
+                self.bc_save()
                 yield "%d/%d 夹回" % (i + 1, len(grid))
                 self.go_safe_then(*target)
                 self.set_lift(pick)
@@ -763,13 +827,14 @@ class Ops:
            "park": op_park, "drop": op_drop, "safe": op_safe, "pick": op_pick,
            "rec": op_rec, "tap": op_tap, "confirm": op_confirm, "cancel": op_cancel,
            "undo": op_undo, "test": op_test, "go_park": op_park_now,
+           "bc_mark": op_bc_mark, "bc_auto": op_bc_auto, "bc_refit": op_bc_refit,
            "bc_corner": op_bc_corner, "bc_start": op_bc_start, "bc_dry": op_bc_dry, "bc_pause": op_bc_pause, "bc_stop": op_bc_stop}
 
     def run(self, name, args):
         fn = self.OPS.get(name)
         if fn is None:
             raise OpError("未知操作 %s" % name)
-        allowed = ("bc_pause", "bc_stop") + (("grip",) if self.bc["state"] == "paused" else ())
+        allowed = ("bc_pause", "bc_stop", "bc_mark", "bc_auto") + (("grip",) if self.bc["state"] == "paused" else ())
         if self.bc["state"] in ("running", "paused") and name not in allowed:
             raise OpError("放块标定进行中：先停止再做别的")
         self.log("op", name, args)
@@ -807,7 +872,9 @@ class Ops:
             "bc": {"state": self.bc["state"], "i": self.bc["i"], "n": self.bc["n"], "msg": self.bc["msg"],
                    "pause_req": self.bc["pause_req"],
                    "corners": [None if c is None else [c[0] / 10.0, c[1] / 10.0] for c in self.bc["corners"]],
-                   "results": [{"id": r["id"], "x": r["x10"] / 10.0, "y": r["y10"] / 10.0, "px": r["px"]}
+                   "results": [{"id": r["id"], "x": r["x10"] / 10.0, "y": r["y10"] / 10.0, "px": r["px"],
+                                "auto_px": r.get("auto_px"), "manual": bool(r.get("manual")),
+                                "problem": r.get("problem")}
                                for r in self.bc["results"]]},
             "method": fit.get("method"),
         }
