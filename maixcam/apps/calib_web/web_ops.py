@@ -445,6 +445,40 @@ class Ops:
         self.st["test"] = None
         self.hint("已回零点：看夹爪是不是正对零点标记，偏了就重新对零")
 
+    def exit_home(self):
+        """退出时自动回零点 (0,0)：先确认通信正常且已对零，再抬到安全高度走回 (0,0)。
+        返回 True 表示执行了回零移动，False 表示跳过（急停中/未对零/已在零点/无应答）。"""
+        if getattr(self.link, "stopped", False):
+            self.log("exit_home skip: estop active")
+            return False
+        # 新固件支持 ZQ：未对零时不要盲目走坐标；旧固件不支持 ZQ 会抛 LinkError，照常继续
+        try:
+            zq = self.link.command("ZQ", prefix="ZQ,", timeout_ms=500).strip()
+            if zq != "ZQ,1":
+                self.log("exit_home skip: not zeroed (%s)" % zq)
+                return False
+        except LinkError:
+            pass
+        try:
+            pos = self.link.query_pos(timeout_ms=1000)
+        except LinkError as e:
+            self.log("exit_home skip: no pos (%s)" % e)
+            return False
+        if pos is None or (pos[0] == 0 and pos[1] == 0):
+            self.log("exit_home skip: already at (0,0)")
+            return False
+        self.check_xy(0, 0)
+        safe = self.d["lift_safe_us"]
+        self.set_lift(safe if safe is not None else self.st["lift_hi"])
+        self.link.move_abs(0, 0, timeout_ms=12000)
+        try:
+            self.link.query_pos(timeout_ms=1000)
+        except LinkError:
+            pass
+        self.st["test"] = None
+        self.log("exit_home done")
+        return True
+
 
     # ------------------------------------------------------------ 放块标定（2026-12-05）
     # 夹爪夹一个 40 mm 正方体，天车按 4x4 网格逐点：放下 -> 回停靠点拍照 -> 与背景做差找块中心 -> 回去夹起。

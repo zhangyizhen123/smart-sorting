@@ -247,116 +247,142 @@ def main():
     last_beat = last_pos = last_live = last_state = last_draw = 0
     was_pressed = False
     frame = None
-    while not app.need_exit():
-        now = now_ms()
-        link.poll()
-
-        job = None
-        with sh.lock:
-            if sh.jobs:
-                job = sh.jobs.pop(0)
-        if job is not None:
-            try:
-                ops.run(job["op"], job["args"])
-                job["ok"], job["error"] = True, None
-            except (wo.OpError, LinkError, ValueError, TypeError) as e:
-                msg = str(e)
-                if "NOZERO" in msg:
-                    msg = "STM32 上电后还没对零：点动到零点标记，按「设零点」"
-                job["error"] = msg
-                ops.hint("失败：%s" % msg)
-            except Exception as e:
-                job["error"] = "内部错误：%s" % e
-                log(traceback.format_exc())
-            last_state = 0           # 立刻刷新状态再回复
-            now = now_ms()
-        elif ops.bc_tick():          # 放块标定：每圈走一步（暂停/停止请求在两步之间处理）
-            last_state = 0
-            now = now_ms()
-
-        if now - last_beat > HEART_MS:
-            last_beat = now
-            link.write("?")
-        if now - last_pos > POS_MS:
-            last_pos = now
-            link.write("PS")
-
-        frame = cam.read()
-        with sh.lock:
-            want_live = now - sh.live_req < 3000
-        if want_live and now - last_live > LIVE_MS:
-            last_live = now
-            try:
-                jb = jpeg_bytes(frame)
-                with sh.lock:
-                    sh.live = jb
-            except Exception as e:
-                log("jpeg fail", e)
-
-        if now - last_state > STATE_MS:
-            last_state = now
-            try:
-                s = ops.state()
-                s["urls"] = urls
-                body = json.dumps(s, ensure_ascii=False).encode("utf-8")
-                with sh.lock:
-                    sh.state_json = body
-            except Exception:
-                log(traceback.format_exc())
-        if job is not None:
-            job["done"].set()
-
-        x, y, pressed = ts.read()
-        if pressed and not was_pressed and B_EXIT[0] <= x < B_EXIT[0] + B_EXIT[2] and B_EXIT[1] <= y < B_EXIT[1] + B_EXIT[3]:
-            break
-        was_pressed = pressed
-
-        if now - last_draw > DRAW_MS:
-            last_draw = now
-            canvas = image.Image(W, H)
-            canvas.draw_rect(0, 0, W, H, image.COLOR_BLACK, -1)
-            pw, ph = W // 2, H // 2
-            if frame is not None:
-                canvas.draw_image(0, H - ph, frame.resize(pw, ph))
-            canvas.draw_string(6, 8, "CALIB WEB", image.COLOR_WHITE, 2)
-            canvas.draw_string(6, 50, "Open on PC browser:", image.COLOR_WHITE, 1)
-            for i, u in enumerate(urls[:3]):
-                canvas.draw_string(6, 72 + 22 * i, u, image.COLOR_YELLOW, 1)
-            pos = link.pos or (0, 0, 0)
-            canvas.draw_string(pw + 8, H - ph + 6, "X %.1f Y %.1f mm" % (pos[0] / 10.0, pos[1] / 10.0), image.COLOR_WHITE, 1)
-            canvas.draw_string(pw + 8, H - ph + 28, "LIFT %s us" % ops.st["lift"], image.COLOR_WHITE, 1)
-            canvas.draw_string(pw + 8, H - ph + 50, "LINK", image.COLOR_GREEN if link.alive() else image.COLOR_RED, 1)
-            canvas.draw_string(pw + 8, H - ph + 72, "points %d" % len(ops.d["points"]), image.COLOR_WHITE, 1)
-            canvas.draw_rect(B_EXIT[0], B_EXIT[1], B_EXIT[2], B_EXIT[3], image.COLOR_RED, 2)
-            canvas.draw_string(B_EXIT[0] + 14, B_EXIT[1] + 12, "EXIT", image.COLOR_RED, 2)
-            disp.show(canvas)
-        time.sleep_ms(10)
-
-    # 退出：网页不再能下指令；停旋转舵机，恢复软限位
-    with sh.lock:
-        pending = list(sh.jobs)
-        sh.jobs = []
-    for j in pending:
-        j["error"] = "app 已退出"
-        j["done"].set()
+    user_exit = False
+    crashed = False
     try:
-        ops.op_bc_stop()             # 放块标定中途退出：升到安全高度
-    except Exception:
-        pass
-    if server is not None:
+        while not app.need_exit():
+            now = now_ms()
+            link.poll()
+
+            job = None
+            with sh.lock:
+                if sh.jobs:
+                    job = sh.jobs.pop(0)
+            if job is not None:
+                try:
+                    ops.run(job["op"], job["args"])
+                    job["ok"], job["error"] = True, None
+                except (wo.OpError, LinkError, ValueError, TypeError) as e:
+                    msg = str(e)
+                    if "NOZERO" in msg:
+                        msg = "STM32 上电后还没对零：点动到零点标记，按「设零点」"
+                    job["error"] = msg
+                    ops.hint("失败：%s" % msg)
+                except Exception as e:
+                    job["error"] = "内部错误：%s" % e
+                    log(traceback.format_exc())
+                last_state = 0           # 立刻刷新状态再回复
+                now = now_ms()
+            elif ops.bc_tick():          # 放块标定：每圈走一步（暂停/停止请求在两步之间处理）
+                last_state = 0
+                now = now_ms()
+
+            if now - last_beat > HEART_MS:
+                last_beat = now
+                link.write("?")
+            if now - last_pos > POS_MS:
+                last_pos = now
+                link.write("PS")
+
+            frame = cam.read()
+            with sh.lock:
+                want_live = now - sh.live_req < 3000
+            if want_live and now - last_live > LIVE_MS:
+                last_live = now
+                try:
+                    jb = jpeg_bytes(frame)
+                    with sh.lock:
+                        sh.live = jb
+                except Exception as e:
+                    log("jpeg fail", e)
+
+            if now - last_state > STATE_MS:
+                last_state = now
+                try:
+                    s = ops.state()
+                    s["urls"] = urls
+                    body = json.dumps(s, ensure_ascii=False).encode("utf-8")
+                    with sh.lock:
+                        sh.state_json = body
+                except Exception:
+                    log(traceback.format_exc())
+            if job is not None:
+                job["done"].set()
+
+            x, y, pressed = ts.read()
+            if pressed and not was_pressed and B_EXIT[0] <= x < B_EXIT[0] + B_EXIT[2] and B_EXIT[1] <= y < B_EXIT[1] + B_EXIT[3]:
+                user_exit = True
+                break
+            was_pressed = pressed
+
+            if now - last_draw > DRAW_MS:
+                last_draw = now
+                canvas = image.Image(W, H)
+                canvas.draw_rect(0, 0, W, H, image.COLOR_BLACK, -1)
+                pw, ph = W // 2, H // 2
+                if frame is not None:
+                    canvas.draw_image(0, H - ph, frame.resize(pw, ph))
+                canvas.draw_string(6, 8, "CALIB WEB", image.COLOR_WHITE, 2)
+                canvas.draw_string(6, 50, "Open on PC browser:", image.COLOR_WHITE, 1)
+                for i, u in enumerate(urls[:3]):
+                    canvas.draw_string(6, 72 + 22 * i, u, image.COLOR_YELLOW, 1)
+                pos = link.pos or (0, 0, 0)
+                canvas.draw_string(pw + 8, H - ph + 6, "X %.1f Y %.1f mm" % (pos[0] / 10.0, pos[1] / 10.0), image.COLOR_WHITE, 1)
+                canvas.draw_string(pw + 8, H - ph + 28, "LIFT %s us" % ops.st["lift"], image.COLOR_WHITE, 1)
+                canvas.draw_string(pw + 8, H - ph + 50, "LINK", image.COLOR_GREEN if link.alive() else image.COLOR_RED, 1)
+                canvas.draw_string(pw + 8, H - ph + 72, "points %d" % len(ops.d["points"]), image.COLOR_WHITE, 1)
+                canvas.draw_rect(B_EXIT[0], B_EXIT[1], B_EXIT[2], B_EXIT[3], image.COLOR_RED, 2)
+                canvas.draw_string(B_EXIT[0] + 14, B_EXIT[1] + 12, "EXIT", image.COLOR_RED, 2)
+                disp.show(canvas)
+            time.sleep_ms(10)
+    except BaseException:
+        crashed = True
+        raise
+    finally:
+        # 退出：网页不再能下指令；点 EXIT 时先抬到安全高度回零点，再恢复软限位并切到 AT
+        with sh.lock:
+            pending = list(sh.jobs)
+            sh.jobs = []
+        for j in pending:
+            j["error"] = "app 已退出"
+            j["done"].set()
         try:
-            server.shutdown()
+            ops.op_bc_stop()             # 放块标定中途退出：升到安全高度
         except Exception:
             pass
-    try:
-        link.servo(1, 0)
-        link.command("SL,%d,%d,%d,%d" % wo.DEFAULT_LIMITS_10, timeout_ms=1000)   # 退出恢复固件默认限位
-        link.command("LM1", timeout_ms=1000)
-        link.command("AT", timeout_ms=1000)   # 12-06：退出后没人发心跳，原固件 3 s 后给驱动器发 0xFC 刹车（驱动器显示异常/欠压）；切到 AT 模式不触发断联停机，下个 app 启动发 EN、MD 恢复
-    except Exception:
-        pass
-    link.stop = True
-    log("=== calib_web exit ===")
+        if server is not None:
+            try:
+                server.shutdown()
+            except Exception:
+                pass
+        if user_exit and not crashed:
+            try:
+                canvas = image.Image(W, H)
+                canvas.draw_rect(0, 0, W, H, image.COLOR_BLACK, -1)
+                canvas.draw_string(20, H // 2 - 12, "EXIT: going to (0,0)...", image.COLOR_YELLOW, 2)
+                disp.show(canvas)
+            except Exception:
+                pass
+            try:
+                ops.exit_home()
+            except Exception as e:
+                log("exit_home fail", e)
+        for fn in (
+            lambda: link.command("JGS", timeout_ms=400),
+            (lambda: link.command("ST", timeout_ms=400)) if crashed else None,
+            lambda: link.servo(1, 0),
+            lambda: link.command("SL,%d,%d,%d,%d" % wo.DEFAULT_LIMITS_10, timeout_ms=1000),
+            lambda: link.command("LM1", timeout_ms=1000),
+            lambda: link.command("AT", timeout_ms=1000),   # 12-06：退出后没人发心跳，原固件 3 s 后给驱动器发 0xFC 刹车（驱动器显示异常/欠压）；切到 AT 模式不触发断联停机，下个 app 启动发 EN、MD 恢复
+        ):
+            if fn is None:
+                continue
+            try:
+                fn()
+            except Exception:
+                pass
+        link.stop = True
+        log("=== calib_web exit ===")
 
 
 if __name__ == "__main__":
