@@ -71,6 +71,14 @@ class ScreenTest(unittest.TestCase):
         scr, _ = self.make(reply=b"")
         self.assertFalse(scr.show_item(1, "sphere", "qing", 1, timeout_ms=100))
 
+    def test_blind_mode_does_not_wait_for_ack(self):
+        clk = Clock()
+        dev = FakeDev(reply=b"")
+        scr = TjcScreen(dev, clk.now, clk.sleep, blind=True)
+        self.assertTrue(scr.show_item(1, "cube", "red", 1))
+        self.assertNotIn(b"sendme" + TERM, dev.sent)
+        self.assertEqual(clk.t, 150)
+
     def test_no_confirm(self):
         scr, dev = self.make(reply=b"")
         self.assertTrue(scr.show_item(1, "sphere", "qing", 1, confirm=False))

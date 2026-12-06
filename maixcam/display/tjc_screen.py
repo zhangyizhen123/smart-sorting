@@ -20,9 +20,9 @@ SCREEN_UART = ("/dev/ttyS4", 9600)
 def open_maix_uart():
     """板上打开 UART4（A21/A22）。ttyS0 留给 STM32，不要动。"""
     from maix import uart, pinmap, err
-    try:  # maix 通信协议库会自动占用 UART4 并吞掉屏的应答（2026-12-05 实测），关掉它。待上板验证
+    try:  # 本进程不再自己监听默认通信协议（comm.set_comm_method 在这版 maix 里不存在）
         from maix import comm
-        comm.set_comm_method("none")
+        comm.rm_default_comm_listener()
     except Exception:
         pass
     err.check_raise(pinmap.set_pin_function("A21", "UART4_TX"), "A21")
@@ -31,7 +31,10 @@ def open_maix_uart():
 
 
 class TjcScreen:
-    def __init__(self, dev, clock_ms=None, sleep_ms=None):
+    def __init__(self, dev, clock_ms=None, sleep_ms=None, blind=False):
+        """blind=True：板上 launcher 守护进程还在读 ttyS4、吞掉屏的应答时用——
+        不等应答，按 9600 波特率的发送时间加余量等待后当作已显示（2026-12-05 实测，见 docs/串口屏方案.md 第 8 节）。"""
+        self.blind = blind
         self.dev = dev
         self.clock_ms = clock_ms or (lambda: int(time.time() * 1000))
         self.sleep_ms = sleep_ms or (lambda ms: time.sleep(ms / 1000.0))
@@ -71,6 +74,9 @@ class TjcScreen:
         self.send('t0.txt="%s"' % item_name(shape, color))
         self.send("p0.pic=%d" % pic_id(shape, color))
         self.send("n1.val=%d" % int(total))
+        if self.blind:
+            self.sleep_ms(150)       # 约 60 字节 @9600 ≈ 70 ms，屏处理 + 余量
+            return True
         return self.wait_ack(timeout_ms) if confirm else True
 
     def reset(self, total=0):
@@ -79,4 +85,7 @@ class TjcScreen:
         self.send('t0.txt=""')
         self.send("p0.pic=16")
         self.send("n1.val=%d" % int(total))
+        if self.blind:
+            self.sleep_ms(150)
+            return True
         return self.wait_ack()
