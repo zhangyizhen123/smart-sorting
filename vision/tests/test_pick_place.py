@@ -77,6 +77,14 @@ class LogicTest(unittest.TestCase):
         cur[3 * (50 * w + 50)] = 0               # 1-pixel speck
         self.assertEqual(self.pl.detect_blobs(bytes(bg), bytes(cur), w, h, min_area=8), [])
 
+    def test_uses_auto_fit_for_block40(self):
+        ident = [1, 0, 0, 0, 1, 0, 0, 0, 1]
+        shift = [1, 0, 5, 0, 1, 0, 0, 0, 1]
+        cal = {"fit": {"matrix": ident, "method": "block40"}, "fit_auto": {"matrix": shift}}
+        self.assertEqual(self.pl.pixel_to_machine10(cal, 10, 20), (150, 200))
+        cal["fit"]["method"] = None                     # 之后又做了对点标定：fit_auto 作废
+        self.assertEqual(self.pl.pixel_to_machine10(cal, 10, 20), (100, 200))
+
     def test_limits_cover_recorded_positions(self):
         cal = {"park_x10": 1900, "park_y10": 800, "drop_x10": -150, "drop_y10": 360,
                "points": [{"machine_x10": 100, "machine_y10": -450}]}

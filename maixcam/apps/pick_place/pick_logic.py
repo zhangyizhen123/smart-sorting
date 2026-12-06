@@ -42,8 +42,17 @@ def load_calib(path):
     return d, missing
 
 
+def fit_matrix(calib):
+    """这里找块用的是背景差分轮廓的重心，和放块标定里的「自动找块」同一种量法，
+    所以有 fit_auto 就用它；人工标的是块顶面中心，两者在画面里差 20~40 像素（12-06 实测）。"""
+    fa = calib.get("fit_auto") or {}
+    if fa.get("matrix") and (calib.get("fit") or {}).get("method") == "block40":
+        return fa["matrix"]
+    return calib["fit"]["matrix"]
+
+
 def pixel_to_machine10(calib, px, py):
-    x, y = cm.project(calib["fit"]["matrix"], (px, py))
+    x, y = cm.project(fit_matrix(calib), (px, py))
     return int(round(x * 10)), int(round(y * 10))
 
 
@@ -186,7 +195,7 @@ GRIP_MAX_MM = 16.0
 
 def footprint_mm(calib, blob):
     """检测框面积换算成托盘平面上的等效直径（mm）。斜视会把侧面也算进来，偏大。"""
-    m = calib["fit"]["matrix"]
+    m = fit_matrix(calib)
     cx, cy = blob["cx"], blob["cy"]
     p0 = cm.project(m, (cx, cy))
     px = cm.project(m, (cx + 10.0, cy))

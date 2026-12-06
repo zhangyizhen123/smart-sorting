@@ -783,6 +783,24 @@ class Ops:
             return None, "块偏到限位外"
         return (tx, ty), None
 
+    @staticmethod
+    def _bc_fit_one(results, mach, key, dropped):
+        """一组像素/机器坐标拟合并剔离群（最多剔到 4 个）。返回 (fit, good, dropped) 或 None。"""
+        good = [r for r in results if r.get(key) is not None and r["id"] not in dropped]
+        dropped = list(dropped) + [r["id"] for r in results if r.get(key) is None and r["id"] not in dropped]
+        while True:
+            if len(good) < BC_MIN_GOOD:
+                return None
+            fit = cm.summarise([tuple(r[key]) for r in good],
+                               [(mach[r["id"]][0] / 10.0, mach[r["id"]][1] / 10.0) for r in good])
+            loo = fit["loo_mm"]
+            med = sorted(loo)[len(loo) // 2]
+            k = max(range(len(loo)), key=lambda i: loo[i])
+            if loo[k] > max(3.0, 3 * med) and len(good) > BC_MIN_GOOD and len(dropped) < 4:
+                dropped.append(good.pop(k)["id"])        # 剔除离群点（块被碰歪、找错）
+                continue
+            return fit, good, dropped
+
     def _bc_fit(self):
         results = self.bc["results"]
         # 先用链式方程求映射，剔除放下时滑得多的点（它那条链接残差大），
@@ -802,32 +820,38 @@ class Ops:
         pos = self.bc_block_pos(results, m[0]) if m else {r["id"]: (r["x10"], r["y10"]) for r in results}
         for r in results:
             r["block10"] = [round(pos[r["id"]][0], 1), round(pos[r["id"]][1], 1)]
-        good = [r for r in results if r["px"] is not None and r["id"] not in slipped]
-        dropped = [r["id"] for r in results if r["px"] is None] + list(slipped)
-        while True:
-            if len(good) < BC_MIN_GOOD:
-                self.bc["state"] = "error"
-                raise OpError("只有 %d 个点找到了物块（至少 %d）：检查块和托盘颜色是否太接近" % (len(good), BC_MIN_GOOD))
-            fit = cm.summarise([tuple(r["px"]) for r in good],
-                               [(r["block10"][0] / 10.0, r["block10"][1] / 10.0) for r in good])
-            loo = fit["loo_mm"]
-            med = sorted(loo)[len(loo) // 2]
-            k = max(range(len(loo)), key=lambda i: loo[i])
-            if loo[k] > max(3.0, 3 * med) and len(good) > BC_MIN_GOOD and len(dropped) < 4:
-                dropped.append(good.pop(k)["id"])        # 剔除离群点（块被碰歪、找错）
+        # 两种机器坐标都试：放置点本身 / 放置点 + 链式估计的偏心。12-06 实机数据上前者留一误差更小
+        # （夹爪闭合时多半会把块推回中心，偏心并不总是保留），所以按数据选，不写死。
+        best = None
+        for name, key in (("placed", None), ("chain", "block10")):
+            if key and m is None:
                 continue
-            break
+            mach = {r["id"]: ((r["x10"], r["y10"]) if key is None else tuple(r[key])) for r in results}
+            cand = self._bc_fit_one(results, mach, "px", list(slipped) if key else [])
+            if cand and (best is None or cand[0]["loo_rms_mm"] < best[0]["loo_rms_mm"]):
+                best = cand + (name, mach)
+        if best is None:
+            self.bc["state"] = "error"
+            raise OpError("找到物块的点不够 %d 个：检查块和托盘颜色是否太接近，或在照片上手动标点" % BC_MIN_GOOD)
+        fit, good, dropped, positions, mach = best
+        # 自动找块（看得到的整个轮廓的重心）也单独拟合一份，给用同样方法找块的抓取程序用
+        auto = self._bc_fit_one([dict(r, px=r.get("auto_px")) for r in results if r["id"] not in dropped],
+                                mach, "px", [])
         d = self.d
         old = [p for p in d["points"] if p.get("via") != "block40"]
         if old:
             d["dot_points_backup"] = old            # 对点标定的点留作后备
-        d["points"] = [{"id": r["id"], "machine_x10": int(round(r["block10"][0])),
-                        "machine_y10": int(round(r["block10"][1])), "placed_x10": r["x10"],
+        d["points"] = [{"id": r["id"], "machine_x10": int(round(mach[r["id"]][0])),
+                        "machine_y10": int(round(mach[r["id"]][1])), "placed_x10": r["x10"],
                         "placed_y10": r["y10"], "pixel": r["px"], "refined": True, "via": "block40",
                         "photo": r["photo"]} for r in good]
         refit(d)
         d["fit"]["method"] = "block40"
         d["fit"]["dropped"] = dropped
+        d["fit"]["positions"] = positions
+        d["fit"]["manual"] = sum(1 for r in good if r.get("manual"))
+        d["fit_auto"] = None if auto is None else {k: auto[0][k] for k in (
+            "matrix", "fit_rms_mm", "fit_max_mm", "loo_rms_mm", "loo_max_mm")}
         self.save()
         self.bc["state"] = "done"
         self.hint("放块标定完成：留一误差 %.1f mm（最大 %.1f），剔除 %s" % (
