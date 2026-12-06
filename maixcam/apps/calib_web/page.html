@@ -35,7 +35,9 @@ table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid #333;pa
   <fieldset><legend>升降 / 夹爪</legend>
    <button data-op='lift' data-a='{"to":"top"}'>升到顶</button><button data-op='lift' data-a='{"to":"bottom"}'>降到底</button>
    <button data-op='lift' data-a='{"delta":10}'>+10µs</button><button data-op='lift' data-a='{"delta":-10}'>−10µs</button><br>
-   <button data-op='grip' data-a='{"open":true}'>张开</button><button data-op='grip' data-a='{"open":false}'>闭合</button></fieldset>
+   <button data-op='grip' data-a='{"open":true}'>张开</button><button data-op='grip' data-a='{"open":false}'>闭合</button><br>
+   张开角度：<button data-op='grip_adj' data-a='{"delta":20}'>+20µs</button><button data-op='grip_adj' data-a='{"delta":-20}'>−20µs</button>
+   <button data-op='grip_save'>保存为张开</button> <span id="gripv"></span></fieldset>
   <fieldset><legend>放块标定（推荐）</legend>
    夹爪夹一个 40 mm 正方体，天车走 4×4 网格自动放块、拍照、找块中心。<br>
    <button data-op='bc_corner' data-a='{"idx":0}'>角 1</button><button data-op='bc_corner' data-a='{"idx":1}'>角 2</button>
@@ -74,6 +76,7 @@ function show(s){S=s;const p=s.pos;
   $('mode').textContent=rv!==null?'回看第 '+rv+' 张放块照片：点块顶面（浅色正方形）的中心':s.pending?'照片：点圆点中心，再按「确认」':(testMode?'测试模式：点画面上任意位置，夹爪过去并降到抓取高度':'实时画面');
   const f=s.fit; $('fit').innerHTML=f?`留一误差 <b class="${f.loo_max_mm<=2?'ok':'bad'}">${f.loo_rms_mm} mm（最大 ${f.loo_max_mm}）</b>，拟合 ${f.fit_rms_mm}`:`点数 ${s.points.length}（满 6 个算误差）`;
   $('pts').innerHTML='<tr><th>#</th><th>X</th><th>Y</th><th>µs</th><th>留一</th></tr>'+s.points.map(q=>`<tr><td>${q.id}</td><td>${q.x.toFixed(1)}</td><td>${q.y.toFixed(1)}</td><td>${q.lift_us}</td><td class="${q.loo_mm>2?'bad':''}">${q.loo_mm??''}</td></tr>`).join('');
+  $('gripv').textContent=`现在 ${s.grip??'-'} µs，张开 = ${s.grip_open_us} µs`;
   $('rec').textContent=`停靠 ${s.park||'-'}  投放 ${s.drop||'-'}  安全 ${s.safe_us??'-'}  抓取 ${s.pick_us??'-'}`;
   const b=s.bc;$('bc').textContent=`角1 ${b.corners[0]||'-'}  角2 ${b.corners[1]||'-'}  状态 ${b.state} ${b.i}/${b.n} ${b.msg||''}${b.pause_req?'（拍完这点照片后暂停）':''}`+(s.method==='block40'?'（当前标定来自放块）':'');
   $('rvlist').innerHTML=b.results.map(r=>{const ex=r.problem&&r.problem!=='没找到块';const col=ex?'#555':(r.px?(r.manual?'#264':'#535'):'#633');
