@@ -29,6 +29,7 @@
 """
 
 import json
+import math
 import os
 import traceback
 
@@ -302,6 +303,7 @@ def main():
     def pick_at(px, py, blob=None):
         tgt = pl.pixel_to_machine10(calib, px, py)
         tgt = pl.clamp_to_limits(lim(), tgt[0], tgt[1]) or tgt     # 超出限位 3 mm 内贴着限位抓；再远 run() 会拒绝
+        st["last_tgt"] = tgt
         pick_us, lift_info = pl.pick_lift_us(calib, blob)
         hint("pick (%.1f, %.1f) mm, lift %d us %s" % (tgt[0] / 10.0, tgt[1] / 10.0, pick_us,
                                                        ("size %d" % lift_info["size_mm"]) if "size_mm" in lift_info else "fixed"))
@@ -316,6 +318,9 @@ def main():
             wait_settled()                   # 等被碰动的块停稳再回拍确认
             left = scan()
             ok = pl.nearest_blob(left, px, py, VERIFY_PX) is None
+            if ok and blob is not None and blob.get("cluster") and st.get("occ") is not None:
+                if math.hypot(px - blob["cx"], py - blob["cy"]) > VERIFY_PX * 0.5:
+                    ok = not st["occ"].hit(tgt[0] / 10.0, tgt[1] / 10.0)
         rec = {"t_ms": t0, "pixel": [round(px, 1), round(py, 1)], "machine_x10": tgt[0],
                "machine_y10": tgt[1], "slot": st["slot"], "removed": ok,
                "color": blob["color"] if blob else None, "area": blob["area"] if blob else None,
@@ -421,10 +426,15 @@ def main():
                         elif do_push(blobs):
                             hint("pushed blocks apart - tap PICK1 again")
                         else:
-                            hint("%d blocks: no safe grip or push - skipped" % skipped)
-                            dump_stuck(blobs, "pick1")
+                            fb, fpx, fpy, why_fb = pl.choose_fallback_pick(calib, blobs, (), st["rigid"], lim())
+                            if fb is not None:
+                                log("fallback pick", why_fb, round(fpx, 1), round(fpy, 1))
+                                pick_at(fpx, fpy, fb)
+                            else:
+                                hint("%d blocks: unreachable - skipped" % skipped)
+                                dump_stuck(blobs, "pick1")
                 elif name == "AUTO":
-                    # 只抓两指下得去的块；没有就推开一处再拍；夹失败过的位置这一轮不再硬夹；
+                    # 只抓两指下得去的块；没有就推开一处再拍（推开关闭时走分级兜底抓）；夹失败过的位置这一轮不再硬夹；
                     # 每次抓/推前等画面停稳。比赛时不能用手分开物块（12-06 用户）
                     n_ok = n_miss = n_push = 0
                     missed = []
@@ -438,16 +448,22 @@ def main():
                         if not blobs:
                             break
                         b, skipped = pl.choose_pick(calib, blobs, missed, st["rigid"], lim())
-                        if b is None:
-                            if n_push < pl.PUSH_MAX and do_push(blobs):
-                                n_push += 1
-                                continue
-                            why = "%d left: no safe grip/push, skipped" % skipped
-                            dump_stuck(blobs, "auto")
-                            break
-                        if pick_at(b["cx"], b["cy"], b) is False:
+                        if b is not None:
+                            px, py = b["cx"], b["cy"]
+                        elif n_push < pl.PUSH_MAX and do_push(blobs):
+                            n_push += 1
+                            continue
+                        else:
+                            fb, fpx, fpy, why_fb = pl.choose_fallback_pick(calib, blobs, missed, st["rigid"], lim())
+                            if fb is None:
+                                why = "%d left: unreachable, skipped" % skipped
+                                dump_stuck(blobs, "auto")
+                                break
+                            b, px, py = fb, fpx, fpy
+                            log("fallback pick", why_fb, round(px, 1), round(py, 1))
+                        if pick_at(px, py, b) is False:
                             n_miss += 1
-                            missed.append(b["m10"])
+                            missed.append(st.get("last_tgt") or b["m10"])
                             if n_miss >= 3:
                                 break
                         else:

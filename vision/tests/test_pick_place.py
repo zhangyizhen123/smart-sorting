@@ -341,6 +341,50 @@ class LiftBySizeTest(unittest.TestCase):
         self.pl.annotate_clearance(self.calib, split)
         self.assertFalse(self.pl.same_object(blobs[0], max(split, key=lambda b: b["area"])))
 
+    def test_fallback_picks_elongated_crowded_and_cluster_ends(self):
+        # 1) 斜视拉长的单个圆柱（长约 64、宽约 34，比例 > 1.7 但长度 <= 80）：直接抓中心
+        elong = self.scene([("rect", 100, 134, 0, 64)])
+        self.assertIsNone(self.pl.choose_pick(self.calib, elong)[0])
+        fb, px, py, why = self.pl.choose_fallback_pick(self.calib, elong)
+        self.assertIs(fb, elong[0])
+        self.assertEqual(why, "elongated")
+        self.assertAlmostEqual(px, elong[0]["cx"], delta=1.0)
+        self.assertAlmostEqual(py, elong[0]["cy"], delta=1.0)
+
+        # 2) 两块死贴连成一大片（100 x 40 mm，长 > 80）：挑一端去抓，抓空后改挑另一端
+        merged = self.scene([("rect", 60, 160, 0, 40)])
+        self.assertIsNone(self.pl.choose_pick(self.calib, merged)[0])
+        fb1, px1, py1, why1 = self.pl.choose_fallback_pick(self.calib, merged)
+        self.assertEqual(why1, "cluster_end")
+        m1 = self.pl.pixel_to_machine10(self.calib, px1, py1)
+        self.assertGreaterEqual(abs(m1[0] / 10.0 - merged[0]["mm"][0]), 15.0)
+        fb2, px2, py2, why2 = self.pl.choose_fallback_pick(self.calib, merged, missed=[m1])
+        self.assertEqual(why2, "cluster_end")
+        m2 = self.pl.pixel_to_machine10(self.calib, px2, py2)
+        self.assertGreater(abs(m2[0] - m1[0]) / 10.0, 30.0)
+
+        # 3) 挨在一起但已拆开的块：挑挡得少的一块去抓
+        crowded = self.scene([("ball", 70, 20, 14), ("ball", 98, 20, 14), ("ball", 126, 20, 14)])
+        self.assertIsNone(self.pl.choose_pick(self.calib, crowded)[0])
+        fb3, _, _, why3 = self.pl.choose_fallback_pick(self.calib, crowded)
+        self.assertEqual(why3, "crowded")
+        self.assertEqual(len(fb3["blocked_by"]), 1)
+
+    def test_noise_and_edge_slivers_are_ignored(self):
+        noise = [
+            {"cx": 200.0, "cy": 200.0, "area": 160, "bbox": (190, 190, 12, 12), "rgb": (90, 90, 90)},
+            {"cx": 635.0, "cy": 30.0, "area": 400, "bbox": (625, 0, 15, 36), "rgb": (90, 90, 90)},
+        ]
+        for b in noise:
+            b["m10"] = self.pl.pixel_to_machine10(self.calib, b["cx"], b["cy"])
+        self.pl.annotate_clearance(self.calib, noise)
+        # 构造极端小噪声（d_mm < 9）和贴画面最外缘的小杂点（d_mm < 16 且贴边）
+        noise[0]["d_mm"] = 6.5
+        noise[1]["d_mm"] = 13.5
+        self.assertTrue(self.pl.is_noise_blob(noise[0]))
+        self.assertTrue(self.pl.is_noise_blob(noise[1]))
+        self.assertIsNone(self.pl.choose_fallback_pick(self.calib, noise)[0])
+
 
 class World:
     def __init__(self):
@@ -550,7 +594,7 @@ class AppSmokeTest(unittest.TestCase):
         self.assertNotIn("SP3,1900", self.world.sent)
         self.assertEqual(len(self.world.dropped), 1)
 
-    def test_push_is_off_by_default_and_blocked_blocks_are_skipped(self):
+    def test_push_is_off_by_default_and_blocked_blocks_are_picked_by_fallback(self):
         w = self.world
         script = [strip(0),
                   lambda: (self.add_block(80, 20, 24, (210, 40, 40)),
@@ -560,8 +604,9 @@ class AppSmokeTest(unittest.TestCase):
         log = Path(app.LOG).read_text(encoding="utf-8")
         self.assertFalse(app.PUSH_ENABLED)
         self.assertEqual(w.push_moves, 0, log[-2000:])
-        self.assertEqual(len(w.blocks), 2)                                  # 两指下不去：跳过，不硬抓
-        self.assertIn("AUTO done: 0 picked, 0 missed, 0 pushes", log)
+        self.assertEqual(w.blocks, [], log[-2000:])
+        self.assertEqual(len(w.dropped), 2)
+        self.assertIn("AUTO done: 2 picked, 0 missed, 0 pushes", log)
 
     def test_auto_pushes_touching_blocks_apart_then_picks_them(self):
         w = self.world

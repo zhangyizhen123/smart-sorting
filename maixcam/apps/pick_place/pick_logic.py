@@ -464,6 +464,24 @@ def annotate_clearance(calib, blobs, rigid=()):
 
 
 LIMIT_CLAMP_MM = 3.0       # 目标超出天车限位不到这么多：贴着限位抓（两指能吃下）；再多就跳过
+MIN_PICK_MM = 9.0          # 小于它当背景噪点/影子（最小 25% 档为 10 mm）
+EDGE_NOISE_PX = 4          # 贴着画面最外圈的细小反光/边缘杂点
+EDGE_NOISE_MM = 16.0
+SINGLE_LEN_MAX_MM = 80.0   # 单个 40 mm 高物块斜视拉长约 55~70 mm；超过多为两块以上连片
+CLUSTER_END_INSET_MM = 20.0  # 真连成一片时从外侧一端往里缩半个方块去抓，避免骑在中间缝上
+
+
+def is_noise_blob(b, cam_w=640, cam_h=480):
+    d = b.get("d_mm", 0.0)
+    if d < MIN_PICK_MM:
+        return True
+    bbox = b.get("bbox")
+    if bbox is not None and cam_w and cam_h:
+        bx, by, bw, bh = bbox
+        if (bx <= EDGE_NOISE_PX or bx + bw >= cam_w - EDGE_NOISE_PX
+                or by <= EDGE_NOISE_PX or by + bh >= cam_h - EDGE_NOISE_PX) and d < EDGE_NOISE_MM:
+            return True
+    return False
 
 
 def clamp_to_limits(lim, x10, y10):
@@ -480,8 +498,13 @@ def choose_pick(calib, blobs, missed=(), rigid=(), lim=None):
     （12-06 用户：夹着块走的路上会碰到别的块，先清靠近投放孔的）。没记录投放孔时大的优先。
     夹失败过的位置附近跳过。返回 (blob 或 None, 被跳过的块数)。"""
     annotate_clearance(calib, blobs, rigid)
+    cam_w, cam_h = (calib.get("camera") or (640, 480))[:2]
     ok, skipped = [], 0
     for b in blobs:
+        if is_noise_blob(b, cam_w, cam_h):
+            b["reachable"] = False
+            skipped += 1
+            continue
         m = b.get("m10") or pixel_to_machine10(calib, b["cx"], b["cy"])
         near_miss = any(math.hypot(m[0] - x, m[1] - y) / 10.0 < MISS_SKIP_MM for x, y in missed)
         reach = clamp_to_limits(lim, m[0], m[1]) if lim is not None else m
@@ -496,6 +519,70 @@ def choose_pick(calib, blobs, missed=(), rigid=(), lim=None):
     else:
         ok.sort(key=lambda b: -b["area"])
     return (ok[0] if ok else None), skipped
+
+
+def choose_fallback_pick(calib, blobs, missed=(), rigid=(), lim=None):
+    """没有完全孤立可抓的块时分级兜底：
+    0) 斜视被拉长但仍属于单块的物体（比如圆柱、长方体）；
+    1) 挨在一起但已拆开、阻挡最少/周围最空的块；
+    2) 真连成一片的大块：从外侧一端往里缩 20 mm 去抓，抓空可换另一端。
+    过滤背景小噪点与贴边杂影。返回 (blob, px, py, reason) 或 (None, None, None, None)。"""
+    annotate_clearance(calib, blobs, rigid)
+    cam_w, cam_h = (calib.get("camera") or (640, 480))[:2]
+    drop_mm = None
+    if calib.get("drop_x10") is not None and calib.get("drop_y10") is not None:
+        drop_mm = (calib["drop_x10"] / 10.0, calib["drop_y10"] / 10.0)
+    inv = cm._inv(tuple(fit_matrix(calib)))
+
+    def accept_xy(xy):
+        m10 = (int(round(xy[0] * 10)), int(round(xy[1] * 10)))
+        reach = clamp_to_limits(lim, m10[0], m10[1]) if lim is not None else m10
+        if reach is None:
+            return None
+        if any(math.hypot(reach[0] - mx, reach[1] - my) / 10.0 < MISS_SKIP_MM for mx, my in missed):
+            return None
+        return reach
+
+    def dist_drop(xy):
+        return math.hypot(xy[0] - drop_mm[0], xy[1] - drop_mm[1]) if drop_mm is not None else 0.0
+
+    cands = []
+    for b in blobs:
+        if is_noise_blob(b, cam_w, cam_h):
+            continue
+        sh = b["shape"]
+        c = sh["c"]
+        long_mm = math.sqrt(12.0) * sh["s1"]
+        if b["cluster"] and not b["blocked_by"] and b["d_mm"] <= CLUSTER_MM and long_mm <= SINGLE_LEN_MAX_MM:
+            if accept_xy(c) is not None:
+                cands.append(((0, dist_drop(c), -b["area"]), (b, b["cx"], b["cy"], "elongated")))
+            continue
+        if not b["cluster"]:
+            if accept_xy(c) is not None:
+                cands.append(((1, len(b["blocked_by"]), -b["clear_mm"], dist_drop(c)),
+                              (b, b["cx"], b["cy"], "crowded")))
+            continue
+        half_len = math.sqrt(3.0) * sh["s1"]
+        u = sh["u"]
+        is_multi = b["d_mm"] > CLUSTER_MM or long_mm > SINGLE_LEN_MAX_MM
+        added_end = False
+        if is_multi and half_len > CLUSTER_END_INSET_MM + 5.0:
+            off = half_len - CLUSTER_END_INSET_MM
+            for sgn in (1.0, -1.0):
+                end_xy = (c[0] + sgn * u[0] * off, c[1] + sgn * u[1] * off)
+                if accept_xy(end_xy) is not None:
+                    epx, epy = cm.project(inv, end_xy)
+                    cands.append(((2, len(b["blocked_by"]), dist_drop(end_xy), -b["area"]),
+                                  (b, epx, epy, "cluster_end")))
+                    added_end = True
+        if not added_end:
+            if accept_xy(c) is not None:
+                cands.append(((3, len(b["blocked_by"]), dist_drop(c), -b["area"]),
+                              (b, b["cx"], b["cy"], "cluster_center")))
+
+    if not cands:
+        return (None, None, None, None)
+    return min(cands, key=lambda item: item[0])[1]
 
 
 def tray_box(calib):
