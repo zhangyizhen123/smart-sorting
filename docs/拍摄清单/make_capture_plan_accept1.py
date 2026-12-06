@@ -66,3 +66,7 @@ if __name__ == "__main__":
     for s in out:
         c = Counter(b for p in out[s] for b in p["blocks"])
         print(s, len(out[s]), "photos", sum(c.values()), "blocks", min(c.values()), "-", max(c.values()), "per block")
+
+# 注：2026-12-05 训练集已按旧清单（提交 2d27be3）拍了 1–13 张，当时板上 plan.json 的 train_s04 改为
+# 「旧清单前 13 张 + 本脚本新清单去掉 13 张普通场景后的 67 张」，重新编号。以 vision/maixcam/plan_capture/plan.json 为准，
+# 不要再直接用本脚本覆盖 train_s04。
