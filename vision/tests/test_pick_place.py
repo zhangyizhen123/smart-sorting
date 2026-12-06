@@ -382,7 +382,7 @@ class AppSmokeTest(unittest.TestCase):
         self.assertEqual(first[1], (-120, 300))                     # dropped over the hole
         self.assertTrue(all(d[2] == 2 for d in rest))               # AUTO used SLOT 2
         self.assertIn("SL,-170,1950,-500,900", w.sent)              # widened for the drop hole
-        self.assertEqual(w.sent[-2:], ["SL,0,1930,-500,900", "LM1"])  # restored on exit
+        self.assertEqual(w.sent[-3:], ["SL,0,1930,-500,900", "LM1", "AT"])  # restored on exit；AT 防止断联刹车
         picks = [json.loads(l) for l in Path(app.PICKS_LOG).read_text().splitlines()]
         self.assertEqual(len(picks), 3)
         self.assertTrue(all(p["removed"] for p in picks), picks)

@@ -322,7 +322,7 @@ class AppSmokeTest(unittest.TestCase):
         self.assertGreater(len(lifts), 3)            # 按住升降连续调
         self.assertEqual(lifts, sorted(lifts))
         self.assertLess(max(lifts), 1700)            # 按住是微调，松手不再一次升到顶
-        self.assertEqual(sent[-1], "SP1,0")          # 退出时停旋转
+        self.assertEqual(sent[-2:], ["SP1,0", "AT"])  # 退出时停旋转；AT 防止断联刹车
 
     def test_hold_stops_when_link_is_lost(self):
         w = self.world
@@ -369,7 +369,7 @@ class AppSmokeTest(unittest.TestCase):
         self.assertEqual(before.count("JX-20"), 2)   # one tap + one held step; neither retried every frame
         self.assertIn("LM0", w.sent)
         self.assertEqual(w.x10, -40)              # two 2 mm steps past the old 0 limit
-        self.assertEqual(w.sent[-1], "LM1")       # restored on exit
+        self.assertEqual(w.sent[-2:], ["LM1", "AT"])  # restored on exit；AT 防止断联刹车
         self.assertTrue(w.lim)
         self.assertIn("pos (-40, 0, 0)", log)     # position changes are logged
 
