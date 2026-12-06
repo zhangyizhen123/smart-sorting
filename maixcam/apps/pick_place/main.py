@@ -51,6 +51,9 @@ MIN_AREA = 10                        # 小图像素；25% 档 10 mm 物块约 40
 TAP_SNAP_PX = 40                     # 点到物块附近这么远内就抓物块中心
 VERIFY_PX = 30                       # 回停靠点后原位置附近仍有物块 -> 判为没抓到
 AUTO_MAX = 30
+SETTLE_MS = 1000                     # 画面连续这么久不变才算停稳（球、圆柱被碰后会滚）
+SETTLE_STEP_MS = 150
+SETTLE_TIMEOUT_MS = 5000             # 超过还在动就不抓，提示
 ABORT_POLL = True                    # 动作中也读触屏，点 EXIT 立即中止（桌面测试里关掉）
 
 _ticks = getattr(time, "ticks_ms", None)
@@ -199,8 +202,28 @@ def main():
         for b in blobs:
             b["color"] = pl.color_name(b["rgb"])
             b["m10"] = pl.pixel_to_machine10(calib, b["cx"], b["cy"])
+        pl.annotate_clearance(calib, blobs)
         st["blobs"] = blobs
         return blobs
+
+    def wait_settled():
+        """在停靠点连续拍小图，相邻两帧几乎不变并持续 SETTLE_MS 才返回 True；超时返回 False。"""
+        t0 = now_ms()
+        prev = small_bytes(fresh_frame(cam, 2))
+        still_since = now_ms()
+        while True:
+            wait_ms(SETTLE_STEP_MS)
+            cur = small_bytes(fresh_frame(cam, 2))
+            frac = pl.change_fraction(prev, cur)
+            prev = cur
+            if frac > pl.SETTLE_FRAC:
+                still_since = now_ms()
+            if now_ms() - still_since >= SETTLE_MS:
+                log("settled", now_ms() - t0)
+                return True
+            if now_ms() - t0 > SETTLE_TIMEOUT_MS:
+                log("not settled", frac)
+                return False
 
     def pick_at(px, py, blob=None):
         tgt = pl.pixel_to_machine10(calib, px, py)
@@ -215,6 +238,7 @@ def main():
             st["busy"] = False
         ok = None
         if st["bg"] is not None:
+            wait_settled()                   # 等被碰动的块停稳再回拍确认
             left = scan()
             ok = pl.nearest_blob(left, px, py, VERIFY_PX) is None
         rec = {"t_ms": t0, "pixel": [round(px, 1), round(py, 1)], "machine_x10": tgt[0],
@@ -308,24 +332,41 @@ def main():
                 elif name == "SCAN":
                     hint("%d objects" % len(scan()))
                 elif name == "PICK1":
-                    blobs = scan()
-                    if not blobs:
-                        hint("nothing to pick")
+                    if not wait_settled():
+                        hint("tray still moving - wait, then PICK1 again")
                     else:
-                        pick_at(blobs[0]["cx"], blobs[0]["cy"], blobs[0])
+                        blobs = scan()
+                        b, skipped = pl.choose_pick(calib, blobs)
+                        if b is not None:
+                            pick_at(b["cx"], b["cy"], b)
+                        elif blobs:
+                            hint("%d blocks too close/stacked - separate them, or tap one" % skipped)
+                        else:
+                            hint("nothing to pick")
                 elif name == "AUTO":
+                    # 只抓孤立的块；夹失败过的位置这一轮不再硬夹；每次抓前等画面停稳
                     n_ok = n_miss = 0
+                    missed = []
+                    why = ""
                     for _ in range(AUTO_MAX):
+                        if not wait_settled():
+                            why = "tray still moving"
+                            break
                         blobs = scan()
                         if not blobs:
                             break
-                        if pick_at(blobs[0]["cx"], blobs[0]["cy"], blobs[0]) is False:
+                        b, skipped = pl.choose_pick(calib, blobs, missed)
+                        if b is None:
+                            why = "%d left: too close/stacked or missed - separate them" % skipped
+                            break
+                        if pick_at(b["cx"], b["cy"], b) is False:
                             n_miss += 1
+                            missed.append(b["m10"])
                             if n_miss >= 3:
                                 break
                         else:
                             n_ok += 1
-                    hint("AUTO done: %d picked, %d missed" % (n_ok, n_miss))
+                    hint("AUTO done: %d picked, %d missed %s" % (n_ok, n_miss, why))
                 elif name == "SLOT":
                     st["slot"] = 0 if st["slot"] is None else (None if st["slot"] >= 5 else st["slot"] + 1)
                 elif y < STRIP[0][1]:
@@ -373,9 +414,10 @@ def draw(W, H, st, frame, B_EXIT, STRIP, NAMES):
     sx, sy = W / CAM_W, H / CAM_H
     for i, b in enumerate(st["blobs"]):
         bx, by, bw, bh = b["bbox"]
-        canvas.draw_rect(int(bx * sx), int(by * sy), int(bw * sx), int(bh * sy), green, 1)
-        canvas.draw_cross(int(b["cx"] * sx), int(b["cy"] * sy), green, 8, 2)
-        canvas.draw_string(int(bx * sx), max(0, int(by * sy) - 14), "%d %s" % (i + 1, b["color"]), green, 1)
+        col = green if b.get("isolated", True) else red     # 红 = 挨得太近/叠在一起，AUTO 不抓
+        canvas.draw_rect(int(bx * sx), int(by * sy), int(bw * sx), int(bh * sy), col, 1)
+        canvas.draw_cross(int(b["cx"] * sx), int(b["cy"] * sy), col, 8, 2)
+        canvas.draw_string(int(bx * sx), max(0, int(by * sy) - 14), "%d %s" % (i + 1, b["color"]), col, 1)
     slot = "-" if st["slot"] is None else str(st["slot"])
     canvas.draw_string(6, 6, "PICK&PLACE  slot %s  bg %s" % (slot, "OK" if st["bg"] else "-"), white, 1)
     canvas.draw_string(6, 24, st["hint"][:60], yellow, 1)
