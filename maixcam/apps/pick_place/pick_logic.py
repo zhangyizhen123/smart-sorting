@@ -460,7 +460,8 @@ def annotate_clearance(calib, blobs, rigid=()):
 
 
 def choose_pick(calib, blobs, missed=(), rigid=()):
-    """挑下一个要抓的块：两指方向上没有别的块、不是几块连成一片的；大的优先。
+    """挑下一个要抓的块：两指方向上没有别的块、不是几块连成一片的；离投放孔近的优先
+    （12-06 用户：夹着块走的路上会碰到别的块，先清靠近投放孔的）。没记录投放孔时大的优先。
     夹失败过的位置附近跳过。返回 (blob 或 None, 被跳过的块数)。"""
     annotate_clearance(calib, blobs, rigid)
     ok, skipped = [], 0
@@ -471,7 +472,11 @@ def choose_pick(calib, blobs, missed=(), rigid=()):
             ok.append(b)
         else:
             skipped += 1
-    ok.sort(key=lambda b: -b["area"])
+    if calib.get("drop_x10") is not None and calib.get("drop_y10") is not None:
+        dx, dy = calib["drop_x10"] / 10.0, calib["drop_y10"] / 10.0
+        ok.sort(key=lambda b: (math.hypot(b["mm"][0] - dx, b["mm"][1] - dy), -b["area"]))
+    else:
+        ok.sort(key=lambda b: -b["area"])
     return (ok[0] if ok else None), skipped
 
 

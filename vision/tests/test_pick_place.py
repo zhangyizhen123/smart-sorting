@@ -238,8 +238,15 @@ class LiftBySizeTest(unittest.TestCase):
         self.calib["finger_axis"] = "y"
         pick, skipped = self.pl.choose_pick(self.calib, blobs)
         self.assertIn(pick, (self.near(blobs, 50, 20), self.near(blobs, 80, 20)))
-        # 夹空过的位置这一轮不再夹
+        # 记录了投放孔：可抓的块里离投放孔近的先抓（不管大小）
         del self.calib["finger_axis"]
+        two = self.scene([("ball", 40, -30, 15), ("ball", 160, 70, 8)])
+        self.calib.update(drop_x10=1700, drop_y10=800)
+        self.assertIs(self.pl.choose_pick(self.calib, two)[0], self.near(two, 160, 70))
+        self.calib.update(drop_x10=200, drop_y10=-400)
+        self.assertIs(self.pl.choose_pick(self.calib, two)[0], self.near(two, 40, -30))
+        del self.calib["drop_x10"], self.calib["drop_y10"]
+        # 夹空过的位置这一轮不再夹
         lone = self.scene([("ball", 150, 60, 10)])
         self.assertIsNotNone(self.pl.choose_pick(self.calib, lone)[0])
         self.assertIsNone(self.pl.choose_pick(self.calib, lone, [(1505, 595)])[0])
