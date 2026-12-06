@@ -38,6 +38,7 @@ class FakeStm32:
         self.x10 = self.y10 = 0
         self.sent = []
         self.link = None
+        self.zq = None
 
     def read(self, n):
         return b""
@@ -50,6 +51,10 @@ class FakeStm32:
             r = "POS,%d,%d,0" % (self.x10, self.y10)
         elif line == "SQ":
             r = "SV,0,1500,0"
+        elif line == "ZQ":
+            if self.zq is None:
+                return
+            r = self.zq
         elif line.startswith("GX,"):
             _, x, y = line.split(",")
             self.x10, self.y10, r = int(x), int(y), "DONE"
@@ -162,6 +167,50 @@ class WebOpsTest(unittest.TestCase):
         self.ops.run("limit", {"values": ["10", "150", "-40", "60"]})
         with self.assertRaises(wo.OpError):
             self.ops.run("go_home", {})                 # 零点不在限位内就不走
+
+    def test_exit_home_lifts_then_homes_on_old_firmware(self):
+        self.ops.d["lift_safe_us"] = 1600
+        self.ops.st["lift"] = 1300
+        self.dev.x10, self.dev.y10 = 800, 300
+        n = len(self.dev.sent)
+        self.assertTrue(self.ops.exit_home())
+        tail = [c for c in self.dev.sent[n:] if c.startswith(("SP2", "GX"))]
+        self.assertEqual(tail, ["SP2,1600", "GX,0,0"])
+        self.assertEqual((self.dev.x10, self.dev.y10), (0, 0))
+
+    def test_exit_home_skips_when_already_at_zero(self):
+        self.ops.d["lift_safe_us"] = 1600
+        self.dev.x10 = self.dev.y10 = 0
+        n = len(self.dev.sent)
+        self.assertFalse(self.ops.exit_home())
+        tail = [c for c in self.dev.sent[n:] if c.startswith(("SP2", "GX"))]
+        self.assertEqual(tail, [])
+
+    def test_exit_home_respects_zq_on_hardened_firmware(self):
+        self.ops.d["lift_safe_us"] = 1600
+        self.dev.x10, self.dev.y10 = 500, 200
+        self.dev.zq = "ZQ,0"
+        n = len(self.dev.sent)
+        self.assertFalse(self.ops.exit_home())
+        self.assertEqual([c for c in self.dev.sent[n:] if c.startswith(("SP2", "GX"))], [])
+
+        self.dev.zq = "ZQ,1"
+        n = len(self.dev.sent)
+        self.assertTrue(self.ops.exit_home())
+        self.assertEqual([c for c in self.dev.sent[n:] if c.startswith(("SP2", "GX"))], ["SP2,1600", "GX,0,0"])
+
+    def test_exit_home_skips_when_estop_and_checks_limits(self):
+        self.ops.d["lift_safe_us"] = 1600
+        self.dev.x10, self.dev.y10 = 500, 200
+        self.link.stopped = True
+        n = len(self.dev.sent)
+        self.assertFalse(self.ops.exit_home())
+        self.assertEqual([c for c in self.dev.sent[n:] if c.startswith(("SP2", "GX"))], [])
+
+        self.link.stopped = False
+        self.ops.run("limit", {"values": ["10", "150", "-40", "60"]})
+        with self.assertRaises(wo.OpError):
+            self.ops.exit_home()
 
     def test_grip_open_width_is_adjustable_and_saved(self):
         self.ops.run("grip", {"open": True})
