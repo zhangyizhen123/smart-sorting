@@ -149,6 +149,20 @@ class WebOpsTest(unittest.TestCase):
         self.ops.run("jog", {"axis": "Y", "d10": -20})
         self.assertIn("JY-20", self.dev.sent)
 
+    def test_go_home_lifts_first(self):
+        self.ops.d["lift_safe_us"] = 1600
+        self.ops.st["lift"] = 1300
+        self.dev.x10, self.dev.y10 = 800, 300
+        self.link.query_pos()
+        n = len(self.dev.sent)
+        self.ops.run("go_home", {})
+        tail = [c for c in self.dev.sent[n:] if c.startswith(("SP2", "GX"))]
+        self.assertEqual(tail, ["SP2,1600", "GX,0,0"])
+        self.assertEqual((self.dev.x10, self.dev.y10), (0, 0))
+        self.ops.run("limit", {"values": ["10", "150", "-40", "60"]})
+        with self.assertRaises(wo.OpError):
+            self.ops.run("go_home", {})                 # 零点不在限位内就不走
+
     def test_user_xy_limits(self):
         self.assertIn("SL,0,1930,-500,900", self.dev.sent)          # init 下发当前限位
         self.dev.x10, self.dev.y10 = 1500, 600

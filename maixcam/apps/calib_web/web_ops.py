@@ -410,6 +410,16 @@ class Ops:
         self.st["test"] = None
         self.hint("已回停靠点")
 
+    def op_go_home(self):
+        """回零点 (0,0)：先升到安全高度（没记录就升到顶），再走过去。用来核对零点有没有漂。"""
+        self.check_xy(0, 0)
+        safe = self.d["lift_safe_us"]
+        self.set_lift(safe if safe is not None else self.st["lift_hi"])
+        self.link.move_abs(0, 0)
+        self.link.query_pos()
+        self.st["test"] = None
+        self.hint("已回零点：看夹爪是不是正对零点标记，偏了就重新对零")
+
 
     # ------------------------------------------------------------ 放块标定（2026-12-05）
     # 夹爪夹一个 40 mm 正方体，天车按 4x4 网格逐点：放下 -> 回停靠点拍照 -> 与背景做差找块中心 -> 回去夹起。
@@ -826,7 +836,7 @@ class Ops:
     OPS = {"jog": op_jog, "lift": op_lift, "grip": op_grip, "lim": op_lim, "limit": op_limit, "zero": op_zero,
            "park": op_park, "drop": op_drop, "safe": op_safe, "pick": op_pick,
            "rec": op_rec, "tap": op_tap, "confirm": op_confirm, "cancel": op_cancel,
-           "undo": op_undo, "test": op_test, "go_park": op_park_now,
+           "undo": op_undo, "test": op_test, "go_park": op_park_now, "go_home": op_go_home,
            "bc_mark": op_bc_mark, "bc_auto": op_bc_auto, "bc_refit": op_bc_refit,
            "bc_corner": op_bc_corner, "bc_start": op_bc_start, "bc_dry": op_bc_dry, "bc_pause": op_bc_pause, "bc_stop": op_bc_stop}
 
