@@ -35,6 +35,7 @@ import traceback
 from maix import app, camera, display, image, pinmap, time, touchscreen, uart
 
 import bin_logic as bl
+import contest_logic as cs
 import pick_logic as pl
 from stm32_link import LinkError, Stm32Link
 
@@ -47,6 +48,7 @@ OUT_DIR = "/root/sorting/pick"
 BG_PATH = OUT_DIR + "/bg.jpg"
 PICKS_LOG = OUT_DIR + "/picks.jsonl"
 LOG = "/root/pick_place.log"
+CONTEST_CFG = "/root/sorting/contest.json"      # 比赛模式配置，见 docs/一键启动分拣.md
 
 GRIP_OPEN_US = 1900
 GRIP_CLOSE_US = 1300
@@ -118,10 +120,16 @@ def main():
     time.sleep_ms(300)
     os.makedirs(OUT_DIR, exist_ok=True)
 
+    cfg = cs.load_cfg(CONTEST_CFG)
+    contest = bool(cfg["enabled"])
     st = {"hint": "", "blobs": [], "bg": None, "slot": None, "lift": None,
           "busy": False, "last_beat": 0, "lim": None, "ready": False, "auto": False,
-          "result": "", "pushed": [], "rigid": [], "last_push": None}
+          "result": "", "pushed": [], "rigid": [], "last_push": None,
+          "contest": contest, "running": False, "problems": [], "clock": None, "round": None,
+          "model": None, "labels": [], "clf": None, "screen": None, "button": None}
     B_EXIT = (W - 96, 4, 90, 36)
+    B_START = (W // 2 - 130, H // 2 - 50, 260, 100)
+    st["B_START"] = B_START
     STRIP = grid_row(H - 50, 44, 5, W)
     NAMES = ("BG", "SCAN", "PICK1", "AUTO", "SLOT")
 
@@ -138,6 +146,8 @@ def main():
     def exit_pressed():
         if not ABORT_POLL:
             return False
+        if st["running"] and btn_event() == "long":
+            return True                      # 实体按钮长按 = 停止
         x, y, pressed = ts.read()
         return pressed and hit(x, y, B_EXIT)
 
@@ -176,6 +186,8 @@ def main():
         for s in steps:
             kind = s[0]
             log("step", s)
+            if st["clock"] is not None and kind in ("lift", "move", "turn", "grip"):
+                st["clock"].action()         # 15 秒无动作监视：每个机械动作都算
             if kind == "lift":
                 set_lift(s[1])
             elif kind == "grip":
@@ -217,6 +229,8 @@ def main():
         pl.annotate_clearance(calib, blobs, st["rigid"])
         st["blobs"] = blobs
         check_last_push(blobs)
+        if contest:
+            classify(blobs, img)
         return blobs
 
     def check_last_push(blobs):
@@ -279,6 +293,7 @@ def main():
 
     def wait_settled():
         """在停靠点连续拍小图，相邻两帧几乎不变并持续 SETTLE_MS 才返回 True；超时返回 False。"""
+        limit = cfg["settle_timeout_ms"] if contest else SETTLE_TIMEOUT_MS
         t0 = now_ms()
         prev = small_bytes(fresh_frame(cam, 2))
         still_since = now_ms()
@@ -292,7 +307,7 @@ def main():
             if now_ms() - still_since >= SETTLE_MS:
                 log("settled", now_ms() - t0)
                 return True
-            if now_ms() - t0 > SETTLE_TIMEOUT_MS:
+            if now_ms() - t0 > limit:
                 log("not settled", frac)
                 return False
 
@@ -317,6 +332,7 @@ def main():
                "machine_y10": tgt[1], "slot": st["slot"], "removed": ok,
                "color": blob["color"] if blob else None, "area": blob["area"] if blob else None,
                "pick_us": pick_us, "lift": lift_info,
+               "cls": [blob.get("cls_shape"), blob.get("cls_color"), round(blob.get("cls_score", 0), 2)] if blob else None,
                "cycle_ms": now_ms() - t0}
         try:
             with open(PICKS_LOG, "a", encoding="utf-8") as f:
@@ -347,12 +363,196 @@ def main():
         if st["bg"] is None:
             hint("empty the tray, then tap BG")
 
+    # ---- 比赛模式（docs/一键启动分拣.md）
+    def btn_event():
+        """实体按钮：返回 None / "short" / "long"。没配引脚就永远 None。"""
+        g = st["button"]
+        if g is None:
+            return None
+        try:
+            v = g.value()
+        except Exception:
+            return None
+        pressed = (v == 0) if cfg["button_active_low"] else (v == 1)
+        return btn_state.feed(pressed, now_ms())
+
+    def open_button():
+        if not cfg["button_pin"]:
+            return
+        try:
+            from maix import gpio
+            if cfg["button_func"]:
+                pinmap.set_pin_function(cfg["button_pin"], cfg["button_func"])
+            st["button"] = gpio.GPIO(cfg["button_func"] or cfg["button_pin"], gpio.Mode.IN,
+                                     gpio.Pull.PULL_UP if cfg["button_active_low"] else gpio.Pull.PULL_DOWN)
+            log("button ok", cfg["button_pin"])
+        except Exception as e:
+            log("button fail", e)
+
+    def load_models():
+        try:
+            from maix import nn
+            st["model"] = nn.YOLO11(model=cfg["model"], dual_buff=False)
+            st["labels"] = list(st["model"].labels)
+        except Exception as e:
+            log("model fail", e)
+        try:
+            from color import ColorPrototypeClassifier
+            st["clf"] = ColorPrototypeClassifier.from_json(cfg["colors"])
+        except Exception as e:
+            log("colors fail", e)
+        try:
+            from tjc_screen import TjcScreen, open_maix_uart
+            st["screen"] = TjcScreen(open_maix_uart(), blind=True)
+        except Exception as e:
+            log("screen fail", e)
+
+    def agnostic_nms(objs, iou=0.7):
+        def iou_of(a, b):
+            ix = max(0, min(a.x + a.w, b.x + b.w) - max(a.x, b.x))
+            iy = max(0, min(a.y + a.h, b.y + b.h) - max(a.y, b.y))
+            inter = ix * iy
+            u = a.w * a.h + b.w * b.h - inter
+            return inter / u if u > 0 else 0.0
+        keep = []
+        for o in sorted(objs, key=lambda o: -o.score):
+            if all(iou_of(o, k) <= iou for k in keep):
+                keep.append(o)
+        return keep
+
+    def sample_rgb(img, cx, cy, r, n=100):
+        """块中心附近圆盘内取点（避开边缘和侧面阴影），颜色分类器拿这些点做修剪中位数。"""
+        pts = []
+        step = max(1.0, (3.14159 * r * r / n) ** 0.5)
+        yy = -r
+        while yy <= r:
+            xx = -r
+            while xx <= r:
+                if xx * xx + yy * yy <= r * r:
+                    x, y = int(cx + xx), int(cy + yy)
+                    if 0 <= x < CAM_W and 0 <= y < CAM_H:
+                        v = img.get_pixel(x, y, True)
+                        pts.append((v[0], v[1], v[2]))
+                xx += step
+            yy += step
+        return pts
+
+    def classify(blobs, img):
+        if st["model"] is None or st["clf"] is None:
+            for b in blobs:
+                b["cls_shape"] = b["cls_color"] = None
+                b["cls_score"] = 0.0
+            return
+        objs = agnostic_nms(list(st["model"].detect(img, conf_th=0.25, iou_th=0.7)))
+        dets = [{"x": o.x, "y": o.y, "w": o.w, "h": o.h, "class_id": o.class_id, "score": o.score} for o in objs]
+
+        def color_of(b):
+            r = max(4.0, 0.25 * (b["area"] ** 0.5))
+            pts = sample_rgb(img, b["cx"], b["cy"], r)
+            res = st["clf"].classify(pts) if pts else None
+            return res.name if res is not None else None
+        cs.assign_classes(blobs, dets, st["labels"], color_of, cfg["min_score"])
+        log("classify", [(b.get("cls_shape"), b.get("cls_color"), round(b.get("cls_score", 0), 2)) for b in blobs])
+
+    def capture_bg():
+        img = fresh_frame(cam)
+        img.save(BG_PATH)
+        st["bg"] = small_bytes(img)
+        st["blobs"] = []
+
+    class RoundEnv:
+        allowed = None
+        if cfg["use_display_classes_only"]:
+            from display_map import DISPLAY_ORDER
+            allowed = set(DISPLAY_ORDER)
+
+        def settle(self):
+            return wait_settled()
+
+        def scan(self):
+            return scan()
+
+        def choose(self, blobs, missed, accept):
+            return pl.choose_pick(calib, blobs, missed, st["rigid"], lim(), accept)
+
+        def push(self, blobs):
+            return do_push(blobs)
+
+        def pick(self, b, slot):
+            st["slot"] = slot
+            return pick_at(b["cx"], b["cy"], b)
+
+        def show(self, seq, shape, color, total):
+            scr = st["screen"]
+            if scr is None:
+                return False
+            try:
+                return scr.show_item(seq, shape, color, total)
+            except KeyError:
+                log("not displayable", shape, color)
+                return True
+
+        def note(self, msg):
+            log("round", msg)
+
+    def run_contest():
+        clock = cs.RunClock(now_ms, cfg["round_ms"])
+        book = bl.BinBook(offset=calib.get("bin_slot_offset", 0))
+        st["pushed"], st["rigid"], st["last_push"] = [], [], None
+        if st["screen"] is not None:
+            st["screen"].reset()
+        st["clock"], st["running"], st["round"] = clock, True, None
+        clock.start()
+        stat = {"end": "error"}
+        try:
+            stat = cs.run_round(RoundEnv(), clock, book, push_max=pl.PUSH_MAX)
+        except Abort:
+            stat = {"end": "aborted"}
+            safe_stop()
+        except LinkError as e:
+            stat = {"end": "link_error: %s" % e}
+            safe_stop()
+            try:
+                link.write("ST")
+            except Exception:
+                pass
+        except Exception as e:
+            stat = {"end": "error: %s" % e}
+            log(traceback.format_exc())
+            safe_stop()
+        finally:
+            st["running"], st["clock"] = False, None
+        stat["elapsed_ms"] = clock.elapsed()
+        stat["bins"] = book.snapshot()
+        st["round"] = stat
+        log("ROUND DONE", json.dumps(stat, default=str))
+        try:
+            with open(OUT_DIR + "/rounds.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps(stat, default=str) + "\n")
+        except Exception as e:
+            log("round log fail", e)
+        hint("ROUND END %s: %d picked in %.0fs - press START for next round" %
+             (stat.get("end"), stat.get("picked", 0), stat["elapsed_ms"] / 1000.0))
+
+    def contest_preflight(z):
+        if z is None and cfg["assume_zeroed"]:
+            z = True                         # 操作者保证已对零（旧固件没有 ZQ）
+        probs = cs.preflight(calib, missing, z, link.alive(), cam.read() is not None,
+                             st["bg"] is not None, st["model"] is not None, st["clf"] is not None)
+        if st["screen"] is None:
+            probs.append("screen not open")
+        if not st["ready"]:
+            probs.append("gantry not at park (not zeroed / not ready)")
+        return probs
+
     # ---- 启动
+    btn_state = cs.Button()
     calib, missing = None, ["calib file"]
     try:
         calib, missing = pl.load_calib(CALIB_PATH)
     except Exception as e:
         log("calib load fail", e)
+    z = None
     try:
         for c in ("EN", "MD"):
             link.command(c, timeout_ms=1000)
@@ -365,8 +565,15 @@ def main():
             if sv and sv[1]:
                 st["lift"] = sv[1]
             z = zero_state()
+            if z is None and contest and cfg["assume_zeroed"]:
+                z = True
+            if contest:
+                open_button()
+                load_models()
             if z is True:
                 go_ready()
+                if contest:
+                    capture_bg()             # 开机待机时托盘是空的（规则：先开电待机，再放货物）
             elif z is False:
                 hint("NOT ZEROED since STM32 power-on: exit, CALIB app -> jog to mark, ZERO x2")
             else:
@@ -376,8 +583,13 @@ def main():
             hint("calib missing: " + ", ".join(missing))
     except (LinkError, Abort) as e:
         hint("init failed: %s" % e)
+    if contest:
+        st["problems"] = contest_preflight(z)
+        hint("READY - press START" if not st["problems"] else "NOT READY: " + "; ".join(st["problems"][:2]))
+        log("preflight", st["problems"])
 
     was = False
+    appear = None
     last_draw = 0
     while not app.need_exit():
         frame = cam.read()
@@ -387,10 +599,26 @@ def main():
         try:
             if tap and hit(x, y, B_EXIT):
                 break
-            if tap and st.get("need_zero_ok") and not st["ready"]:
+            if contest:
+                ev = btn_event()
+                go = (tap and hit(x, y, B_START)) or ev == "short"
+                if cfg["auto_trigger"] and st["bg"] is not None and not st["problems"]:
+                    cur = small_bytes(frame)
+                    if pl.change_fraction(st["bg"], cur) > 0.01:
+                        appear = appear or now_ms()
+                        go = go or now_ms() - appear >= 2000
+                    else:
+                        appear = None
+                if go and not st["problems"]:
+                    appear = None
+                    run_contest()
+                elif go:
+                    st["problems"] = contest_preflight(zero_state())
+                    hint("NOT READY: " + "; ".join(st["problems"][:2]) if st["problems"] else "READY - press START")
+            elif tap and st.get("need_zero_ok") and not st["ready"]:
                 st["need_zero_ok"] = False       # 旧固件：操作者确认已对零后才第一次走坐标
                 go_ready()
-            elif tap and st["ready"]:
+            elif tap and st["ready"] and not contest:
                 name = None
                 for r, n in zip(STRIP, NAMES):
                     if hit(x, y, r):
@@ -501,6 +729,22 @@ def draw(W, H, st, frame, B_EXIT, STRIP, NAMES):
         canvas.draw_rect(int(bx * sx), int(by * sy), int(bw * sx), int(bh * sy), col, 1)
         canvas.draw_cross(int(b["cx"] * sx), int(b["cy"] * sy), col, 8, 2)
         canvas.draw_string(int(bx * sx), max(0, int(by * sy) - 14), "%d %s" % (i + 1, b["color"]), col, 1)
+    if st.get("contest"):
+        r = st["round"] or {}
+        canvas.draw_string(6, 6, "CONTEST  bg %s" % ("OK" if st["bg"] else "-"), white, 1)
+        canvas.draw_string(6, 24, st["hint"][:60], yellow, 1)
+        if st["running"] and st["clock"] is not None:
+            canvas.draw_string(6, 42, "RUN %ds left, hold button 1.5s / EXIT = stop" % max(0, st["clock"].remaining() // 1000), green, 1)
+        elif not st["running"]:
+            bs = st["B_START"]
+            col = green if not st["problems"] else gray
+            canvas.draw_rect(bs[0], bs[1], bs[2], bs[3], col, 3)
+            canvas.draw_string(bs[0] + 70, bs[1] + 38, "START", col, 2)
+            for i, pr in enumerate(st["problems"][:4]):
+                canvas.draw_string(6, 70 + 16 * i, pr[:56], red, 1)
+        canvas.draw_rect(B_EXIT[0], B_EXIT[1], B_EXIT[2], B_EXIT[3], red, 2)
+        canvas.draw_string(B_EXIT[0] + 14, B_EXIT[1] + 10, "EXIT", red, 2)
+        return canvas
     slot = "-" if st["slot"] is None else str(st["slot"])
     canvas.draw_string(6, 6, "PICK&PLACE  slot %s  bg %s" % (slot, "OK" if st["bg"] else "-"), white, 1)
     canvas.draw_string(6, 24, st["hint"][:60], yellow, 1)

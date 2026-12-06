@@ -475,7 +475,7 @@ def clamp_to_limits(lim, x10, y10):
     return cx, cy
 
 
-def choose_pick(calib, blobs, missed=(), rigid=(), lim=None):
+def choose_pick(calib, blobs, missed=(), rigid=(), lim=None, accept=None):
     """挑下一个要抓的块：两指方向上没有别的块、不是几块连成一片的；离投放孔近的优先
     （12-06 用户：夹着块走的路上会碰到别的块，先清靠近投放孔的）。没记录投放孔时大的优先。
     夹失败过的位置附近跳过。返回 (blob 或 None, 被跳过的块数)。"""
@@ -486,7 +486,7 @@ def choose_pick(calib, blobs, missed=(), rigid=(), lim=None):
         near_miss = any(math.hypot(m[0] - x, m[1] - y) / 10.0 < MISS_SKIP_MM for x, y in missed)
         reach = clamp_to_limits(lim, m[0], m[1]) if lim is not None else m
         b["reachable"] = reach is not None
-        if b["isolated"] and not near_miss and reach is not None:
+        if b["isolated"] and not near_miss and reach is not None and (accept is None or accept(b)):
             ok.append(b)
         else:
             skipped += 1
