@@ -54,7 +54,7 @@
 
 ## 5. 设备访问与板上 app
 
-- 设备：MaixCAM 2。电脑上用 ssh 别名 `maixcam`（`root@10.4.231.1`，用户电脑已配好密钥；配置方法见 `docs/环境搭建.md` §4）；仓库公开，**不要把 IP 写进仓库文档**（这里只写别名）。`.claude/settings.json` 已放行 `ssh/scp maixcam`。验证：`ssh -o BatchMode=yes maixcam "uname -a"`。用户电脑工作目录：`C:\Users\Zhang Yizhen\Desktop\Smart_sorting`（含 dataset、权重、标定副本、`hmi_work`；不随仓库）。
+- 设备：MaixCAM 2。电脑上用 ssh 别名 `maixcam` = `root@10.4.231.1`（USB 网卡，密钥登录，用户电脑已配好；配置方法见 `docs/环境搭建.md` §4）。用户 12-06 同意把 IP 写进公开仓库；密钥、密码仍绝不入库。`.claude/settings.json` 已放行 `ssh/scp maixcam`。验证：`ssh -o BatchMode=yes maixcam "uname -a"`。用户电脑工作目录：`C:\Users\Zhang Yizhen\Desktop\Smart_sorting`（含 dataset、权重、标定副本、`hmi_work`；不随仓库）。
 - 板上 app 在 `/maixapp/apps/<名字>/`，登记在 `/maixapp/apps/app.info`。**改 app.info 必须先写 `.new`、检查无空字节、`mv` 后 `sync`**（11-29 断电曾把它截成全 `\0`，启动器显示 No app installed）；写入前先备份。装 app：把 `maixcam/apps/<名字>/` 拷过去（scp），注意 Windows 行尾 CRLF 会影响 md5 对比。11-30 已把 41 个演示 app 移到 `/root/app_backup_20261130`。
 - 已装：`calib_web`（网页标定，推荐）、`calib_points`（屏上对点标定，含 LIFT CAL）、`pick_place`（点哪抓哪）、`chess_snap`（拍棋盘格/拍训练照片）、`repeat_test`、`super_remote`、`servo_remote`。同一时间只开一个会用串口的 app。
 - 标定数据在 `/root/sorting/calib/`（`machine_calib.json`、放块照片 `bc_*.jpg`、`bc_session.json`；旧标定归档 `old_20261129/`）。日志 `/root/calib_web.log`。
