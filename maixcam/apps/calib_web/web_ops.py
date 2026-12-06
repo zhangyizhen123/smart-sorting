@@ -22,6 +22,8 @@ LIFT_MAX_US = 1700
 SLEW_US_PER_MS = 2           # 固件 SV_SLEW：每毫秒最多变 2 us
 GRIP_OPEN_US = 1900
 GRIP_CLOSE_US = 1300
+GRIP_OPEN_MIN_US = 1500      # 网页里调「张开」脉宽的范围（12-06 用户要调最大张开角度）
+GRIP_OPEN_MAX_US = 2500
 REC_LIFT_SLACK_US = 30
 NEAR_XY_10 = 100
 MIN_LIFT_GAP_US = 50
@@ -255,10 +257,33 @@ class Ops:
             raise OpError("lift 需要 to=top/bottom 或 delta")
         self.hint("升降 %d us（范围 %d~%d）" % (self.st["lift"], self.st["lift_lo"], self.st["lift_hi"]))
 
+    def grip_open_us(self):
+        """「张开」用的脉宽：网页里保存过就用保存的（machine_calib.json 的 grip_open_us），点哪抓哪也读它。"""
+        return int(self.d.get("grip_open_us") or GRIP_OPEN_US)
+
     def op_grip(self, open):
-        us = GRIP_OPEN_US if open else GRIP_CLOSE_US
+        us = self.grip_open_us() if open else GRIP_CLOSE_US
         self.link.servo(3, us)
         self.st["grip"] = us
+
+    def op_grip_adj(self, delta):
+        delta = int(delta)
+        if delta == 0 or abs(delta) > 100:
+            raise OpError("每次调 1~100 us")
+        cur = self.st["grip"] if self.st["grip"] is not None else self.grip_open_us()
+        us = max(GRIP_OPEN_MIN_US, min(GRIP_OPEN_MAX_US, cur + delta))
+        self.link.servo(3, us)
+        self.st["grip"] = us
+        self.hint("夹爪 %d us（范围 %d~%d）。张得合适就按「保存为张开」；听到舵机吱吱响、卡住就往回调"
+                  % (us, GRIP_OPEN_MIN_US, GRIP_OPEN_MAX_US))
+
+    def op_grip_save(self):
+        us = self.st["grip"]
+        if us is None or us < GRIP_OPEN_MIN_US:
+            raise OpError("先按「张开」或 +/− 把夹爪调到想要的张开位置")
+        self.d["grip_open_us"] = int(us)
+        self.save()
+        self.hint("张开脉宽 = %d us（点哪抓哪重新打开后生效）" % us)
 
     def op_lim(self, on):
         self.link.command("LM1" if on else "LM0", timeout_ms=1000)
@@ -892,7 +917,7 @@ class Ops:
         self.hint("放块标定完成：留一误差 %.1f mm（最大 %.1f），剔除 %s" % (
             d["fit"]["loo_rms_mm"], d["fit"]["loo_max_mm"], dropped or "无"))
 
-    OPS = {"jog": op_jog, "lift": op_lift, "grip": op_grip, "lim": op_lim, "limit": op_limit, "zero": op_zero,
+    OPS = {"jog": op_jog, "lift": op_lift, "grip": op_grip, "grip_adj": op_grip_adj, "grip_save": op_grip_save, "lim": op_lim, "limit": op_limit, "zero": op_zero,
            "park": op_park, "drop": op_drop, "safe": op_safe, "pick": op_pick,
            "rec": op_rec, "tap": op_tap, "confirm": op_confirm, "cancel": op_cancel,
            "undo": op_undo, "test": op_test, "go_park": op_park_now, "go_home": op_go_home,
@@ -925,7 +950,7 @@ class Ops:
             "alive": self.link.alive(),
             "lift": st["lift"], "lift_lo": st["lift_lo"], "lift_hi": st["lift_hi"],
             "rec_lift_max": self.rec_lift_max(),
-            "grip": st["grip"], "lim": st["lim"], "hint": st["hint"],
+            "grip": st["grip"], "grip_open_us": self.grip_open_us(), "lim": st["lim"], "hint": st["hint"],
             "limits": [v / 10.0 for v in self.limits()], "user_limits": bool(d.get("user_limits")),
             "pending": st["pending"] is not None, "photo_seq": st["photo_seq"],
             "tap": st["tap"], "refined": st["refined"], "test": st["test"],

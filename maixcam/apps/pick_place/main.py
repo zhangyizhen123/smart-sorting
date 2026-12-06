@@ -121,7 +121,7 @@ def main():
 
     st = {"hint": "", "blobs": [], "bg": None, "slot": None, "lift": None,
           "busy": False, "last_beat": 0, "lim": None, "ready": False, "auto": False,
-          "result": "", "pushed": [], "rigid": [], "last_push": None}
+          "result": "", "grip_open": GRIP_OPEN_US, "pushed": [], "rigid": [], "last_push": None}
     B_EXIT = (W - 96, 4, 90, 36)
     STRIP = grid_row(H - 50, 44, 5, W)
     NAMES = ("BG", "SCAN", "PICK1", "AUTO", "SLOT")
@@ -266,7 +266,7 @@ def main():
         hint("push %s (%.0f, %.0f) mm apart" % ("group" if t["cluster"] else "block", push["contact"][0], push["contact"][1]))
         st["busy"] = True
         try:
-            run(pl.push_plan(calib, push, GRIP_CLOSE_US, GRIP_OPEN_US))
+            run(pl.push_plan(calib, push, GRIP_CLOSE_US, st["grip_open"]))
         finally:
             st["busy"] = False
         st["pushed"].append(push["contact"])
@@ -308,7 +308,7 @@ def main():
         st["busy"] = True
         t0 = now_ms()
         try:
-            run(pl.pick_plan(calib, tgt, GRIP_OPEN_US, GRIP_CLOSE_US, slot=st["slot"], pick_us=pick_us))
+            run(pl.pick_plan(calib, tgt, st["grip_open"], GRIP_CLOSE_US, slot=st["slot"], pick_us=pick_us))
         finally:
             st["busy"] = False
         ok = None
@@ -338,7 +338,7 @@ def main():
             return None
 
     def go_ready():
-        run([("lift", calib["lift_safe_us"]), ("grip", GRIP_OPEN_US),
+        run([("lift", calib["lift_safe_us"]), ("grip", st["grip_open"]),
              ("move", calib["park_x10"], calib["park_y10"])])
         st["ready"] = True
         if os.path.exists(BG_PATH):
@@ -354,6 +354,7 @@ def main():
     calib, missing = None, ["calib file"]
     try:
         calib, missing = pl.load_calib(CALIB_PATH)
+        st["grip_open"] = int(calib.get("grip_open_us") or GRIP_OPEN_US)   # 网页标定里调过张开角度就用它
     except Exception as e:
         log("calib load fail", e)
     try:

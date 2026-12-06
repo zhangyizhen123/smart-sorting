@@ -163,6 +163,27 @@ class WebOpsTest(unittest.TestCase):
         with self.assertRaises(wo.OpError):
             self.ops.run("go_home", {})                 # 零点不在限位内就不走
 
+    def test_grip_open_width_is_adjustable_and_saved(self):
+        self.ops.run("grip", {"open": True})
+        self.assertEqual(self.dev.sent[-1].split(",")[0], "SP3")
+        self.assertTrue(self.dev.sent[-1].endswith(",%d" % wo.GRIP_OPEN_US) or any(
+            c == "SP3,%d" % wo.GRIP_OPEN_US for c in self.dev.sent))
+        for _ in range(3):
+            self.ops.run("grip_adj", {"delta": 20})
+        self.assertEqual(self.ops.st["grip"], wo.GRIP_OPEN_US + 60)
+        self.ops.run("grip_save", {})
+        self.assertEqual(json.load(open(self.ops.data_path))["grip_open_us"], wo.GRIP_OPEN_US + 60)
+        self.assertEqual(self.ops.state()["grip_open_us"], wo.GRIP_OPEN_US + 60)
+        self.ops.run("grip", {"open": False})
+        self.ops.run("grip", {"open": True})
+        self.assertEqual(self.ops.st["grip"], wo.GRIP_OPEN_US + 60)       # 之后「张开」用保存的值
+        for _ in range(40):
+            self.ops.run("grip_adj", {"delta": 100})
+        self.assertEqual(self.ops.st["grip"], wo.GRIP_OPEN_MAX_US)        # 不超范围
+        self.ops.run("grip", {"open": False})
+        with self.assertRaises(wo.OpError):
+            self.ops.run("grip_save", {})                                # 闭合状态不能存成「张开」
+
     def test_user_xy_limits(self):
         self.assertIn("SL,0,1930,-500,900", self.dev.sent)          # init 下发当前限位
         self.dev.x10, self.dev.y10 = 1500, 600

@@ -540,6 +540,16 @@ class AppSmokeTest(unittest.TestCase):
         app.main()
         return app
 
+    def test_uses_grip_open_width_saved_by_web_calib(self):
+        c = json.loads(self.calib_path.read_text())
+        c["grip_open_us"] = 2000
+        self.calib_path.write_text(json.dumps(c))
+        script = [strip(0), lambda: self.add_block(120, 30, 24, (210, 40, 40)), strip(3)]
+        self.run_app(script)
+        self.assertIn("SP3,2000", self.world.sent)
+        self.assertNotIn("SP3,1900", self.world.sent)
+        self.assertEqual(len(self.world.dropped), 1)
+
     def test_push_is_off_by_default_and_blocked_blocks_are_skipped(self):
         w = self.world
         script = [strip(0),
