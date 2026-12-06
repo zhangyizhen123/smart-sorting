@@ -10,6 +10,7 @@ photo 对象只需要 save(path) 和 gray(x0, y0, w, h) -> bytes（灰度，行�
 
 import json
 import os
+import traceback
 
 import block_detect as bd
 import calib_math as cm
@@ -501,6 +502,7 @@ class Ops:
             self.bc["state"] = "error"
             self.bc["msg"] = str(e)
             self.hint("放块标定中止：%s" % e)
+            self.log("bc abort", traceback.format_exc())
             if isinstance(e, LinkError) and "timeout" in str(e):
                 try:
                     self.link.write("ST")     # 通信超时：急停锁存，退出重进 app 才能再动

@@ -69,10 +69,17 @@ class Photo:
         return crop.to_format(image.Format.FMT_GRAYSCALE).to_bytes()
 
     def rgb(self, x0, y0, w, h):
-        return self.img.crop(x0, y0, w, h).to_format(image.Format.FMT_RGB888).to_bytes()
+        return _rgb_bytes(self.img.crop(x0, y0, w, h))
 
     def rgb_small(self, sw, sh):
-        return self.img.resize(sw, sh).to_format(image.Format.FMT_RGB888).to_bytes()
+        return _rgb_bytes(self.img.resize(sw, sh))
+
+
+def _rgb_bytes(img):
+    # 相机帧本来就是 RGB888；MaixPy 对「已经是目标格式」的 to_format 会抛异常（12-06 实机放块标定中止）
+    if img.format() != image.Format.FMT_RGB888:
+        img = img.to_format(image.Format.FMT_RGB888)
+    return bytes(img.to_bytes())
 
 
 def jpeg_bytes(img):
