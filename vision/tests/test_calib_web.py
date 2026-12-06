@@ -244,6 +244,24 @@ class BlockPhoto:
         return bytes(v for y in range(sh) for x in range(sw) for v in self._px((x + 0.5) * k, (y + 0.5) * k))
 
 
+class EdgeBgPhoto(BlockPhoto):
+    """背景照：停靠点的夹爪夹着块，右边缘露出一块蓝色。"""
+
+    def _px(self, x, y):
+        if x > 600 and 190 < y < 310:
+            return (30, 30, 200)
+        return super()._px(x, y)
+
+
+class BlockDetectTest(unittest.TestCase):
+    def test_ignores_gripper_block_at_image_edge_in_background(self):
+        import block_detect as bd
+        res = bd.find_block(EdgeBgPhoto(None), BlockPhoto((300.0, 200.0)))
+        self.assertIsNotNone(res)
+        self.assertAlmostEqual(res[0], 300.0, delta=1.0)
+        self.assertAlmostEqual(res[1], 200.0, delta=1.0)
+
+
 class BlockCalTest(unittest.TestCase):
     def run_bc(self, slip=None, every=(0, 0), on_pause=None):
         tmp = tempfile.TemporaryDirectory()
