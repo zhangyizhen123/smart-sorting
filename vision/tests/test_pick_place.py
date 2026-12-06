@@ -385,6 +385,65 @@ class LiftBySizeTest(unittest.TestCase):
         self.assertTrue(self.pl.is_noise_blob(noise[1]))
         self.assertIsNone(self.pl.choose_fallback_pick(self.calib, noise)[0])
 
+    def test_agnostic_nms_suppresses_overlapping_other_class(self):
+        dets = [
+            {"x": 100, "y": 100, "w": 80, "h": 80, "class_id": 6, "score": 0.90},   # cone
+            {"x": 102, "y": 102, "w": 78, "h": 78, "class_id": 7, "score": 0.72},   # tetrahedron (overlap)
+            {"x": 190, "y": 100, "w": 60, "h": 60, "class_id": 1, "score": 0.85},   # adjacent cube
+        ]
+        kept = self.pl.agnostic_nms(dets, 0.7)
+        self.assertEqual([d["class_id"] for d in kept], [6, 1])
+
+    def test_blobs_from_detections_mask_alias_trimmed_rgb_and_not_cluster(self):
+        sw, sh, scale = 160, 120, 4
+        srgb = bytearray([235, 235, 235] * (sw * sh))
+        # 画一个水平拉长 20x10 小图像素（80x40 px -> 拉长单块）的红色区域：边缘偏暗，中心亮红，加一点白高光
+        for yy in range(40, 50):
+            for xx in range(50, 70):
+                col = (40, 20, 20) if (yy in (40, 49) or xx in (50, 69)) else (210, 35, 35)
+                if yy == 44 and xx == 60:
+                    col = (255, 255, 255)
+                srgb[3 * (yy * sw + xx):3 * (yy * sw + xx) + 3] = bytes(col)
+        # 掩膜与框一致：全 255 掩膜
+        mw, mh = 80, 40
+        mask = bytes([255] * (mw * mh))
+        labels = ["cylinder", "cube", "cuboid", "tri_prism", "pent_prism", "hex_prism", "cone", "tetrahedron", "sphere"]
+        dets = [
+            {"x": 200, "y": 160, "w": 80, "h": 40, "class_id": 0, "score": 0.96, "mask": mask, "mask_w": mw, "mask_h": mh},
+            {"x": 202, "y": 162, "w": 78, "h": 38, "class_id": 7, "score": 0.70, "mask": mask, "mask_w": mw, "mask_h": mh},
+        ]
+        mi = {}
+        blobs = self.pl.blobs_from_detections(
+            dets, labels, bytes(srgb), sw, sh, scale=scale, mask_out=mi, shape_alias={"tetrahedron": "cone"}
+        )
+        self.assertEqual(len(blobs), 1)
+        b = blobs[0]
+        self.assertEqual(b["shape_name"], "cylinder")
+        self.assertTrue(b["from_model"])
+        self.assertEqual(self.pl.color_name(b["rgb"]), "red")
+        self.assertGreater(b["rgb"][0], 180)                        # 过滤了暗边缘和白高光
+        self.pl.annotate_clearance(self.calib, blobs)
+        self.assertFalse(b["cluster"])                              # 模型已拆出单个实例，不再误判成 cluster
+        self.assertTrue(b["isolated"])
+        self.assertEqual(mi["w"], sw)
+        # 再验证四面体别名映射
+        blobs_t = self.pl.blobs_from_detections(
+            [{"x": 200, "y": 160, "w": 40, "h": 40, "class_id": 7, "score": 0.88}],
+            labels, bytes(srgb), sw, sh, scale=scale, shape_alias={"tetrahedron": "cone"}
+        )
+        self.assertEqual(blobs_t[0]["raw_shape"], "tetrahedron")
+        self.assertEqual(blobs_t[0]["shape_name"], "cone")
+
+    def test_choose_pick_and_fallback_respect_accept(self):
+        blobs = self.scene([("ball", 70, 20, 14), ("ball", 150, 60, 12)])
+        blobs[0]["shape_name"] = "cube"
+        blobs[1]["shape_name"] = "cone"
+        pick, skipped = self.pl.choose_pick(self.calib, blobs, accept=lambda b: b.get("shape_name") == "cone")
+        self.assertIs(pick, blobs[1])
+        self.assertEqual(skipped, 1)
+        fb, _, _, _ = self.pl.choose_fallback_pick(self.calib, blobs, accept=lambda b: False)
+        self.assertIsNone(fb)
+
 
 class World:
     def __init__(self):
@@ -682,6 +741,72 @@ class AppSmokeTest(unittest.TestCase):
         app = self.run_app([strip(0), strip(3)])
         self.assertFalse([s for s in self.world.sent if s.startswith(("GX", "SP2", "SP3"))])
         self.assertIn("calib missing", Path(app.LOG).read_text(encoding="utf-8"))
+
+    def test_app_ai_mode_picks_without_bg_and_auto_bins(self):
+        w = self.world
+        mud = Path(self.tmp.name) / "shape_seg.mud"
+        mud.write_text("dummy")
+
+        class FakeMask:
+            def __init__(self, mw, mh):
+                self._w, self._h = mw, mh
+
+            def width(self):
+                return self._w
+
+            def height(self):
+                return self._h
+
+            def to_bytes(self):
+                return bytes([255] * (self._w * self._h))
+
+        class FakeYOLO11:
+            def __init__(self, model, dual_buff=False):
+                self.labels = ["cylinder", "cube", "cuboid", "tri_prism", "pent_prism",
+                               "hex_prism", "cone", "tetrahedron", "sphere"]
+
+            def detect(self, img, conf_th=0.25, iou_th=0.7):
+                out = []
+                for idx, blk in enumerate(img.blocks):
+                    cid = 0 if blk["rgb"][0] > 150 else 7   # 红=cylinder, 绿=tetrahedron(按cone)
+                    bw = max(24, int(blk["r"] * 2))
+                    bx = max(0, int(blk["px"] - bw / 2))
+                    by = max(0, int(blk["py"] - bw / 2))
+                    out.append(types.SimpleNamespace(
+                        x=bx, y=by, w=bw, h=bw, class_id=cid, score=0.92 - 0.02 * idx,
+                        seg_mask=FakeMask(bw, bw),
+                    ))
+                return out
+
+        script = [
+            lambda: (self.add_block(80, 20, 24, (210, 40, 40)),
+                     self.add_block(104, 20, 24, (40, 190, 60))),
+            strip(4), strip(4), strip(4), strip(4), strip(4), strip(4), strip(4),   # SLOT -> auto ("A")
+            strip(3),                                                               # 不拍 BG，直接点 AUTO
+        ]
+        install_fake_maix(w, script)
+        sys.modules["maix"].nn = types.SimpleNamespace(YOLO11=FakeYOLO11)
+        app = importlib.import_module("main")
+        app.PUSH_ENABLED = False
+        app.MODEL_PATH = str(mud)
+        app.CALIB_PATH = str(self.calib_path)
+        app.OUT_DIR = self.tmp.name
+        app.BG_PATH = self.tmp.name + "/bg.jpg"
+        app.PICKS_LOG = self.tmp.name + "/picks.jsonl"
+        app.LOG = self.tmp.name + "/log.txt"
+        app.ABORT_POLL = False
+        app.main()
+        log = Path(app.LOG).read_text(encoding="utf-8")
+        self.assertEqual(w.blocks, [], log[-2000:])
+        self.assertEqual(len(w.dropped), 2)
+        slots = [d[2] for d in w.dropped]
+        self.assertEqual(sorted(slots), [0, 1])
+        recs = [json.loads(l) for l in Path(app.PICKS_LOG).read_text().splitlines()]
+        self.assertEqual(len(recs), 2)
+        self.assertTrue(all(r["mode"] == "ai" for r in recs))
+        self.assertEqual({r["shape"] for r in recs}, {"cylinder", "cone"})
+        self.assertEqual({r["raw_shape"] for r in recs}, {"cylinder", "tetrahedron"})
+        self.assertEqual({r["bin"] for r in recs}, {1, 2})
 
     def test_string_literals_are_ascii(self):
         import ast

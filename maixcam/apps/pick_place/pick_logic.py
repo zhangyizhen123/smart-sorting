@@ -283,6 +283,109 @@ def nearest_blob(blobs, x, y, radius):
     return best
 
 
+# ---------------------------------------------------------------- YOLO11-seg model adapter
+MODEL_CONF_TH = 0.25
+MODEL_IOU_TH = 0.7
+SHAPE_SHORT = {
+    "cylinder": "cyl", "cube": "cube", "cuboid": "cuboid",
+    "tri_prism": "tri", "pent_prism": "pent", "hex_prism": "hex",
+    "cone": "cone", "tetrahedron": "cone", "sphere": "sph",
+}
+
+
+def box_iou(a, b):
+    ix = max(0.0, min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"]))
+    iy = max(0.0, min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"]))
+    inter = ix * iy
+    union = a["w"] * a["h"] + b["w"] * b["h"] - inter
+    return inter / union if union > 0 else 0.0
+
+
+def agnostic_nms(dets, iou_th=MODEL_IOU_TH):
+    """Cross-class NMS (MaixPy built-in NMS only deduplicates within the same class)."""
+    keep = []
+    for d in sorted(dets, key=lambda x: -x["score"]):
+        if all(box_iou(d, k) <= iou_th for k in keep):
+            keep.append(d)
+    return keep
+
+
+def trimmed_mask_rgb(pix, w, h, rgb_bytes):
+    """Interior trimmed-median RGB (drops 1-px border, darkest 15%, brightest 10%)."""
+    pset = set(pix)
+    inner = [i for i in pix if (i % w) > 0 and (i % w) < w - 1
+             and (i - 1) in pset and (i + 1) in pset and (i - w) in pset and (i + w) in pset]
+    use = inner if len(inner) >= 6 else pix
+    cols = []
+    for i in use:
+        j = 3 * i
+        r, g, b = rgb_bytes[j], rgb_bytes[j + 1], rgb_bytes[j + 2]
+        cols.append((r + g + b, r, g, b))
+    cols.sort()
+    n = len(cols)
+    if n >= 10:
+        lo = int(n * 0.15)
+        hi = max(lo + 1, int(n * 0.90))
+        cols = cols[lo:hi]
+    m = len(cols)
+    rs = sorted(c[1] for c in cols)
+    gs = sorted(c[2] for c in cols)
+    bs = sorted(c[3] for c in cols)
+    return (rs[m // 2], gs[m // 2], bs[m // 2])
+
+
+def blobs_from_detections(dets, labels, small_rgb, sw, sh, scale=4, conf_th=MODEL_CONF_TH,
+                          iou_th=MODEL_IOU_TH, mask_out=None, shape_alias=None):
+    """Convert YOLO11-seg detections into pick_place blob dicts + occupancy mask."""
+    n = sw * sh
+    if len(small_rgb) < n * 3:
+        raise ValueError("frame bytes too short for %dx%d RGB" % (sw, sh))
+    cand = [d for d in dets if d.get("score", 0.0) >= conf_th and d.get("w", 0) > 0 and d.get("h", 0) > 0]
+    kept = agnostic_nms(cand, iou_th)
+    fg = bytearray(n) if mask_out is not None else None
+    blobs = []
+    for d in kept:
+        x, y, bw, bh = float(d["x"]), float(d["y"]), float(d["w"]), float(d["h"])
+        sx0 = max(0, int(x // scale))
+        sx1 = min(sw - 1, int((x + bw - 1e-6) // scale))
+        sy0 = max(0, int(y // scale))
+        sy1 = min(sh - 1, int((y + bh - 1e-6) // scale))
+        mask = d.get("mask")
+        mw, mh = int(d.get("mask_w") or 0), int(d.get("mask_h") or 0)
+        pix = []
+        if mask and mw > 0 and mh > 0:
+            for sy in range(sy0, sy1 + 1):
+                my = min(mh - 1, max(0, int(((sy + 0.5) * scale - y) * mh / bh)))
+                row_off = my * mw
+                for sx in range(sx0, sx1 + 1):
+                    mx = min(mw - 1, max(0, int(((sx + 0.5) * scale - x) * mw / bw)))
+                    if mask[row_off + mx] > 127:
+                        pix.append(sy * sw + sx)
+        if not pix:
+            for sy in range(sy0, sy1 + 1):
+                for sx in range(sx0, sx1 + 1):
+                    pix.append(sy * sw + sx)
+        if not pix:
+            continue
+        if fg is not None:
+            for i in pix:
+                fg[i] = 1
+        b = _blob_from(pix, sw, scale, small_rgb)
+        b["rgb"] = trimmed_mask_rgb(pix, sw, sh, small_rgb)
+        b["bbox"] = (int(round(x)), int(round(y)), int(round(bw)), int(round(bh)))
+        cid = int(d["class_id"])
+        raw = labels[cid] if 0 <= cid < len(labels) else str(cid)
+        b["raw_shape"] = raw
+        b["shape_name"] = (shape_alias or {}).get(raw, raw)
+        b["score"] = float(d["score"])
+        b["from_model"] = True
+        blobs.append(b)
+    if mask_out is not None:
+        mask_out.update(mask=fg, w=sw, h=sh, scale=scale)
+    blobs.sort(key=lambda b: -b["area"])
+    return blobs
+
+
 # ---------------------------------------------------------------- lift by block size
 SIZE_CLASSES_MM = (10, 20, 30, 40)   # 25 / 50 / 75 / 100 % 四档（AGENTS.md 物块尺寸表）
 GRIP_FRACTION = 0.4                  # 指尖下到物块高度的 40%（球、圆锥都在下半部夹）
@@ -445,7 +548,9 @@ def annotate_clearance(calib, blobs, rigid=()):
         sh = b["shape"]
         ratio = sh["s1"] / sh["s2"]
         is_rigid = any(math.hypot(sh["c"][0] - x, sh["c"][1] - y) < 30.0 for x, y in rigid)
-        b["cluster"] = b["d_mm"] > CLUSTER_MM or (ratio > CLUSTER_RATIO and not is_rigid)
+        b["cluster"] = False if b.get("from_model") else (
+            b["d_mm"] > CLUSTER_MM or (ratio > CLUSTER_RATIO and not is_rigid)
+        )
         # 沿两指方向的宽度（均匀长方形宽 = sqrt(12) * 标准差）
         cxx, cyy, cxy = sh["cov"]
         var_a = axis[0] * axis[0] * cxx + 2 * axis[0] * axis[1] * cxy + axis[1] * axis[1] * cyy
@@ -493,7 +598,7 @@ def clamp_to_limits(lim, x10, y10):
     return cx, cy
 
 
-def choose_pick(calib, blobs, missed=(), rigid=(), lim=None):
+def choose_pick(calib, blobs, missed=(), rigid=(), lim=None, accept=None):
     """挑下一个要抓的块：两指方向上没有别的块、不是几块连成一片的；离投放孔近的优先
     （12-06 用户：夹着块走的路上会碰到别的块，先清靠近投放孔的）。没记录投放孔时大的优先。
     夹失败过的位置附近跳过。返回 (blob 或 None, 被跳过的块数)。"""
@@ -509,7 +614,7 @@ def choose_pick(calib, blobs, missed=(), rigid=(), lim=None):
         near_miss = any(math.hypot(m[0] - x, m[1] - y) / 10.0 < MISS_SKIP_MM for x, y in missed)
         reach = clamp_to_limits(lim, m[0], m[1]) if lim is not None else m
         b["reachable"] = reach is not None
-        if b["isolated"] and not near_miss and reach is not None:
+        if b["isolated"] and not near_miss and reach is not None and (accept is None or accept(b)):
             ok.append(b)
         else:
             skipped += 1
@@ -521,7 +626,7 @@ def choose_pick(calib, blobs, missed=(), rigid=(), lim=None):
     return (ok[0] if ok else None), skipped
 
 
-def choose_fallback_pick(calib, blobs, missed=(), rigid=(), lim=None):
+def choose_fallback_pick(calib, blobs, missed=(), rigid=(), lim=None, accept=None):
     """没有完全孤立可抓的块时分级兜底：
     0) 斜视被拉长但仍属于单块的物体（比如圆柱、长方体）；
     1) 挨在一起但已拆开、阻挡最少/周围最空的块；
@@ -548,7 +653,7 @@ def choose_fallback_pick(calib, blobs, missed=(), rigid=(), lim=None):
 
     cands = []
     for b in blobs:
-        if is_noise_blob(b, cam_w, cam_h):
+        if is_noise_blob(b, cam_w, cam_h) or (accept is not None and not accept(b)):
             continue
         sh = b["shape"]
         c = sh["c"]
