@@ -166,6 +166,13 @@ def make_handler(sh):
                         return self._send(200, f.read(), "image/jpeg")
                 except Exception:
                     return self._send(404, b"no photo", "text/plain")
+            if p == "/bcp.jpg":                  # 放块标定第 id 张照片（回看标点）
+                try:
+                    q = dict(kv.split("=", 1) for kv in self.path.split("?", 1)[1].split("&") if "=" in kv)
+                    with open(OUT_DIR + "/bc_%02d.jpg" % int(q.get("id", "")), "rb") as f:
+                        return self._send(200, f.read(), "image/jpeg")
+                except Exception:
+                    return self._send(404, b"no photo", "text/plain")
             if p == "/photo.jpg":
                 try:
                     with open(OUT_DIR + "/pending.jpg", "rb") as f:

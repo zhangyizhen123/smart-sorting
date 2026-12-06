@@ -384,6 +384,35 @@ class BlockCalTest(unittest.TestCase):
         self.assertEqual(o.bc["state"], "done", o.bc["msg"])
         self.assertEqual(dev.miss, 0)
 
+    def test_manual_marks_refit_and_survive_restart(self):
+        o, dev, tmp = self.run_bc(slip={6: (0, 200)}, on_pause=lambda o, dev: (dev.hand_back(),
+                                                                          o.run("grip", {"open": False})))
+        self.assertEqual(o.bc["state"], "done", o.bc["msg"])
+        r3 = o.bc["results"][2]
+        auto = list(r3["auto_px"])
+        o.run("bc_mark", {"id": 3, "x": auto[0] + 3, "y": auto[1] - 2})
+        st = o.state()["bc"]["results"][2]
+        self.assertTrue(st["manual"])
+        self.assertEqual(st["px"], [round(auto[0] + 3, 2), round(auto[1] - 2, 2)])
+        with self.assertRaises(wo.OpError):
+            o.run("bc_mark", {"id": 6, "x": 100, "y": 100})       # 滑太多的点不许标
+        with self.assertRaises(wo.OpError):
+            o.run("bc_mark", {"id": 3, "x": -5, "y": 100})
+        o.run("bc_refit", {})
+        self.assertEqual(o.d["fit"]["method"], "block40")
+        o.run("bc_auto", {"id": 3})
+        self.assertFalse(o.state()["bc"]["results"][2]["manual"])
+        o.run("bc_mark", {"id": 4, "x": 200, "y": 100})
+        # 重开 app：上次的照片和标点还在，可以继续改、重新拟合
+        o2 = wo.Ops(o.link, lambda: None, tmp.name, sleep_ms=lambda ms: None)
+        o2.init()
+        self.assertEqual(o2.bc["state"], "loaded")
+        self.assertEqual(o2.bc["results"][3]["px"], [200.0, 100.0])
+        o2.run("bc_auto", {"id": 4})
+        o2.d.update({"park_x10": 1900, "park_y10": 800})
+        o2.run("bc_refit", {})
+        self.assertLess(o2.d["fit"]["loo_max_mm"], 1.5)
+
     def test_dry_run_visits_corners_then_park_without_releasing(self):
         clock = Clock()
         dev = BlockWorld(1350)
