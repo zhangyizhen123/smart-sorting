@@ -527,10 +527,9 @@ class AppSmokeTest(unittest.TestCase):
         px, py = mm_to_px(mx, my)
         self.world.blocks.append({"mx": mx, "my": my, "px": px, "py": py, "r": r, "rgb": rgb})
 
-    def run_app(self, script, push=False):
+    def run_app(self, script):
         install_fake_maix(self.world, script)
         app = importlib.import_module("main")
-        app.PUSH_ENABLED = push
         app.CALIB_PATH = str(self.calib_path)
         app.OUT_DIR = self.tmp.name
         app.BG_PATH = self.tmp.name + "/bg.jpg"
@@ -540,26 +539,13 @@ class AppSmokeTest(unittest.TestCase):
         app.main()
         return app
 
-    def test_push_is_off_by_default_and_blocked_blocks_are_skipped(self):
-        w = self.world
-        script = [strip(0),
-                  lambda: (self.add_block(80, 20, 24, (210, 40, 40)),
-                           self.add_block(104, 20, 24, (40, 80, 200))),
-                  strip(3)]                                               # AUTO
-        app = self.run_app(script)
-        log = Path(app.LOG).read_text(encoding="utf-8")
-        self.assertFalse(app.PUSH_ENABLED)
-        self.assertEqual(w.push_moves, 0, log[-2000:])
-        self.assertEqual(len(w.blocks), 2)                                  # 两指下不去：跳过，不硬抓
-        self.assertIn("AUTO done: 0 picked, 0 missed, 0 pushes", log)
-
     def test_auto_pushes_touching_blocks_apart_then_picks_them(self):
         w = self.world
         script = [strip(0),
                   lambda: (self.add_block(80, 20, 24, (210, 40, 40)),     # 两个 24 mm 球左右贴着：
                            self.add_block(104, 20, 24, (40, 80, 200))),   # 两指沿 X 下不去
                   strip(3)]                                               # AUTO
-        app = self.run_app(script, push=True)
+        app = self.run_app(script)
         log = Path(app.LOG).read_text(encoding="utf-8")
         self.assertGreater(w.push_moves, 0, log[-2000:])
         self.assertEqual(w.blocks, [], log[-2000:])
