@@ -94,6 +94,8 @@
 
 ## 5. 首次接手
 
+> 2026-12-06 起接手的 agent（如 Antigravity）先读 `docs/交接说明_Antigravity_20261206.md`，它汇总了最新进展、待办和用户规则。
+
 1. 读本文件，`git status --short --branch`，保留现有工作区改动。
 2. 读 `docs/交接说明.md`（当前进度、下一步、需要人在现场做的事）和 `docs/环境搭建.md`；用 `scripts/setup_env.ps1`（Linux/WSL：`scripts/setup_env.sh`）重建环境，`scripts/run_checks.ps1` / `.sh` 自检。`docs/Agent交接.md` 是 11-07 的旧版交接，环境部分以 `docs/环境搭建.md` 为准。
 3. 读 `docs/任务跟踪表.md`，开始任务前核对 CSV 中对应编号的状态、依赖、输入和验收标准。
