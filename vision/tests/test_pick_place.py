@@ -615,7 +615,7 @@ class AppSmokeTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.world = World()
         sys.path.insert(0, str(APP_DIR))
-        for m in ("main", "pick_logic", "calib_math", "stm32_link"):
+        for m in ("main", "pick_logic", "calib_math", "stm32_link", "bin_logic", "display_map", "tjc_screen"):
             sys.modules.pop(m, None)
         cm = importlib.import_module("calib_math")
         mm = [(x, y) for y in (-40, 20, 80) for x in (20, 95, 170)]
@@ -828,6 +828,99 @@ class AppSmokeTest(unittest.TestCase):
         self.assertGreaterEqual(w.shows - shows_before_auto[0], 10)
         settled_count = sum(1 for line in log.splitlines() if " settled " in line)
         self.assertEqual(settled_count, 3, log[-2000:])
+
+    def _run_ai_with_screen(self, open_uart_fn):
+        w = self.world
+        mud = Path(self.tmp.name) / "shape_seg.mud"
+        mud.write_text("dummy")
+
+        class FakeMask:
+            def __init__(self, mw, mh):
+                self._w, self._h = mw, mh
+
+            def width(self):
+                return self._w
+
+            def height(self):
+                return self._h
+
+            def to_bytes(self):
+                return bytes([255] * (self._w * self._h))
+
+        class FakeYOLO11:
+            def __init__(self, model, dual_buff=False):
+                self.labels = ["cylinder", "cube", "cuboid", "tri_prism", "pent_prism",
+                               "hex_prism", "cone", "tetrahedron", "sphere"]
+
+            def detect(self, img, conf_th=0.25, iou_th=0.7):
+                out = []
+                for idx, blk in enumerate(img.blocks):
+                    cid = 0 if blk["rgb"][0] > 150 else 7
+                    bw = max(24, int(blk["r"] * 2))
+                    bx = max(0, int(blk["px"] - bw / 2))
+                    by = max(0, int(blk["py"] - bw / 2))
+                    out.append(types.SimpleNamespace(
+                        x=bx, y=by, w=bw, h=bw, class_id=cid, score=0.92 - 0.02 * idx,
+                        seg_mask=FakeMask(bw, bw),
+                    ))
+                return out
+
+        script = [
+            lambda: (self.add_block(80, 20, 24, (210, 40, 40)),
+                     self.add_block(104, 20, 24, (40, 190, 60))),
+            strip(4), strip(4), strip(4), strip(4), strip(4), strip(4), strip(4),
+            strip(3),
+        ]
+        install_fake_maix(w, script)
+        sys.modules["maix"].nn = types.SimpleNamespace(YOLO11=FakeYOLO11)
+        app = importlib.import_module("main")
+        app.PUSH_ENABLED = False
+        app.MODEL_PATH = str(mud)
+        app.CALIB_PATH = str(self.calib_path)
+        app.OUT_DIR = self.tmp.name
+        app.BG_PATH = self.tmp.name + "/bg.jpg"
+        app.PICKS_LOG = self.tmp.name + "/picks.jsonl"
+        app.LOG = self.tmp.name + "/log.txt"
+        app.ABORT_POLL = False
+        app.open_maix_uart = open_uart_fn
+        app.main()
+        return app, Path(app.LOG).read_text(encoding="utf-8")
+
+    def test_ai_auto_updates_grid_screen_before_next_pick(self):
+        w = self.world
+        events = []
+        raw_sent = []
+
+        class FakeScreenUart:
+            def write(self, data):
+                raw_sent.append(data)
+                if data.startswith((b"p1.pic=", b"p2.pic=")) and b"=16\xff" not in data:
+                    events.append(("bin", len(w.dropped), data))
+                elif data.startswith(b"n0.val=0"):
+                    events.append(("reset", len(w.dropped)))
+
+            def read(self, n):
+                return b""
+
+        _, log = self._run_ai_with_screen(lambda: FakeScreenUart())
+        self.assertEqual(w.blocks, [], log[-2000:])
+        self.assertEqual(len(w.dropped), 2)
+        resets = [e for e in events if e[0] == "reset"]
+        bins = [e for e in events if e[0] == "bin"]
+        self.assertGreaterEqual(len(resets), 2)
+        self.assertEqual([b[1] for b in bins], [1, 2], events)
+        joined = b"".join(raw_sent)
+        self.assertIn("红色圆柱体".encode("gbk"), joined)
+        self.assertIn("绿色圆锥".encode("gbk"), joined)
+        self.assertIn("1/4 件".encode("gbk"), joined)
+
+    def test_screen_init_error_does_not_block_picking(self):
+        def boom():
+            raise RuntimeError("no screen")
+
+        _, log = self._run_ai_with_screen(boom)
+        self.assertEqual(len(self.world.dropped), 2)
+        self.assertIn("screen init skip", log)
 
     def test_string_literals_are_ascii(self):
         import ast

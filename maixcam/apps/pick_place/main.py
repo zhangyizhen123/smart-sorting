@@ -42,6 +42,11 @@ except ImportError:
 import bin_logic as bl
 import pick_logic as pl
 from stm32_link import LinkError, Stm32Link
+try:
+    from tjc_screen import TjcGridScreen, open_maix_uart
+except Exception:
+    TjcGridScreen = None
+    open_maix_uart = None
 
 UART_DEV = "/dev/ttyS0"
 BAUD = 115200
@@ -132,7 +137,7 @@ def main():
           "busy": False, "last_beat": 0, "last_draw": -1000, "last_scan": None,
           "lim": None, "ready": False, "auto": False,
           "result": "", "grip_open": GRIP_OPEN_US, "pushed": [], "rigid": [], "last_push": None,
-          "model": None, "labels": [], "book": None}
+          "model": None, "labels": [], "book": None, "screen": None, "seq": 0}
     B_EXIT = (W - 96, 4, 90, 36)
     STRIP = grid_row(H - 50, 44, 5, W)
     NAMES = ("BG", "SCAN", "PICK1", "AUTO", "SLOT")
@@ -402,6 +407,25 @@ def main():
                     ok = not st["occ"].hit(tgt[0] / 10.0, tgt[1] / 10.0)
         if bin_no is not None and ok is not False:
             st["book"].commit(blob["shape_name"], blob["color"])
+        if st.get("screen") is not None and ok is not False and blob and blob.get("shape_name") and blob.get("color"):
+            st["seq"] += 1
+            try:
+                if bin_no is not None:
+                    cnt = st["book"].counts.get(bin_no, 0)
+                    tot = sum(st["book"].counts.values())
+                    st["screen"].show_bin(
+                        seq=st["seq"], bin_no=bin_no,
+                        shape=blob["shape_name"], color=blob["color"],
+                        count=cnt, total=tot, capacity=st["book"].capacity,
+                    )
+                else:
+                    st["screen"].show_top(
+                        seq=st["seq"],
+                        shape=blob["shape_name"], color=blob["color"],
+                        total=st["seq"],
+                    )
+            except Exception as e:
+                log("screen update fail", e)
         rec = {"t_ms": t0, "pixel": [round(px, 1), round(py, 1)], "machine_x10": tgt[0],
                "machine_y10": tgt[1], "slot": slot_to_use, "bin": bin_no, "removed": ok,
                "mode": "ai" if st["model"] is not None else "bg",
@@ -459,6 +483,14 @@ def main():
             log("model loaded", MODEL_PATH, len(st["labels"]))
         except Exception as e:
             log("model load fail", e)
+    if TjcGridScreen is not None and open_maix_uart is not None:
+        try:
+            scr = TjcGridScreen(open_maix_uart(), now_ms, time.sleep_ms, blind=True)
+            scr.reset()
+            st["screen"] = scr
+            log("screen ready")
+        except Exception as e:
+            log("screen init skip", e)
     try:
         for c in ("EN", "MD"):
             link.command(c, timeout_ms=1000)
@@ -590,6 +622,12 @@ def main():
                         st["slot"] = "auto" if st["model"] is not None else None
                         if st["slot"] == "auto":
                             st["book"].reset()
+                            st["seq"] = 0
+                            if st.get("screen") is not None:
+                                try:
+                                    st["screen"].reset()
+                                except Exception as e:
+                                    log("screen reset fail", e)
                             hint("auto-bin mode (6 bins, reset)")
                     else:
                         st["slot"] += 1
