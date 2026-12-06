@@ -16,8 +16,10 @@
        - 每次抓/推之前在停靠点等画面连续 1 s 不变（最多 5 s），球、圆柱滚停了再拍
        - 挨在一起的块先用腐蚀分开；只抓两指开合方向（默认沿 X，machine_calib.json
          finger_axis 可改）上没有别的块的，离投放孔近的优先。画面：绿=可抓，黄=两指方向有块，红=连成一片
-       - 没有能抓的：合拢夹爪降到低处（指尖约 4 mm），垂直于粘连方向把一块推开约 25 mm，
-         推头落点必须是空地、推完不出标定点围成的范围；同一处最多推 2 次，一轮最多 6 次
+       - 没有能抓的：合拢夹爪降到低处（指尖约 4 mm），在 8 个方向里挑一个把一块推开约 30 mm
+         （优先推完就能直接抓的方向）；推头落点在前景图上必须是空地、路上不先碰别的块、
+         不出标定点围成的范围和天车限位；同一处最多推 2 次，一轮最多 6 次
+       - 目标超出天车限位 3 mm 内贴着限位抓，再远跳过；抓不了也推不了时存 stuck_*.jpg/json 备查
        - 推过一次形状不变的长条当一整块（侧放的长方体）；都不行就跳过；夹空的位置本轮不再夹
     4. SLOT 选投放前转盘转到几号格（- 表示不转）
 
@@ -204,8 +206,11 @@ def main():
         if st["bg"] is None:
             raise LinkError("tap BG first (empty tray)")
         img = fresh_frame(cam)
+        mi = {}
         blobs = pl.detect_blobs(st["bg"], small_bytes(img), SMALL_W, SMALL_H,
-                                scale=CAM_W // SMALL_W, thr=DIFF_THR, min_area=MIN_AREA, split=True)
+                                scale=CAM_W // SMALL_W, thr=DIFF_THR, min_area=MIN_AREA, split=True, mask_out=mi)
+        st["frame"] = img
+        st["occ"] = pl.Occupancy(calib, mi)
         for b in blobs:
             b["color"] = pl.color_name(b["rgb"])
             b["m10"] = pl.pixel_to_machine10(calib, b["cx"], b["cy"])
@@ -230,9 +235,28 @@ def main():
             log("rigid", [round(v, 1) for v in near["mm"]])
             pl.annotate_clearance(calib, blobs, st["rigid"])
 
+    def lim():
+        return st["lim"] or pl.DEFAULT_LIMITS
+
+    def dump_stuck(blobs, why):
+        """抓不了也推不了时存下画面和每块的判断，方便查原因（/root/sorting/pick/stuck_*）。"""
+        base = OUT_DIR + "/stuck_%d" % now_ms()
+        try:
+            if st.get("frame") is not None:
+                st["frame"].save(base + ".jpg")
+            keys = ("cx", "cy", "area", "d_mm", "width_mm", "clear_mm", "cluster", "blocked_by", "isolated",
+                    "reachable", "group", "mm", "color")
+            rows = [{k: (round(b[k], 1) if isinstance(b.get(k), float) else b.get(k)) for k in keys} for b in blobs]
+            with open(base + ".json", "w", encoding="utf-8") as f:
+                json.dump({"why": why, "blobs": rows, "tray_box": pl.tray_box(calib), "lim": lim(),
+                           "pushed": st["pushed"]}, f, default=str)
+            log("stuck dump", base)
+        except Exception as e:
+            log("stuck dump fail", e)
+
     def do_push(blobs):
         """没有能直接抓的块：挑一处用合拢的夹爪推开。推不了返回 False。"""
-        push = pl.plan_push(calib, blobs, st["pushed"])
+        push = pl.plan_push(calib, blobs, st.get("occ"), st["pushed"], lim())
         if push is None:
             return False
         t = blobs[push["target"]]
@@ -274,6 +298,7 @@ def main():
 
     def pick_at(px, py, blob=None):
         tgt = pl.pixel_to_machine10(calib, px, py)
+        tgt = pl.clamp_to_limits(lim(), tgt[0], tgt[1]) or tgt     # 超出限位 3 mm 内贴着限位抓；再远 run() 会拒绝
         pick_us, lift_info = pl.pick_lift_us(calib, blob)
         hint("pick (%.1f, %.1f) mm, lift %d us %s" % (tgt[0] / 10.0, tgt[1] / 10.0, pick_us,
                                                        ("size %d" % lift_info["size_mm"]) if "size_mm" in lift_info else "fixed"))
@@ -384,7 +409,7 @@ def main():
                         hint("tray still moving - wait, then PICK1 again")
                     else:
                         blobs = scan()
-                        b, skipped = pl.choose_pick(calib, blobs, (), st["rigid"])
+                        b, skipped = pl.choose_pick(calib, blobs, (), st["rigid"], lim())
                         if b is not None:
                             pick_at(b["cx"], b["cy"], b)
                         elif not blobs:
@@ -393,6 +418,7 @@ def main():
                             hint("pushed blocks apart - tap PICK1 again")
                         else:
                             hint("%d blocks: no safe grip or push - skipped" % skipped)
+                            dump_stuck(blobs, "pick1")
                 elif name == "AUTO":
                     # 只抓两指下得去的块；没有就推开一处再拍；夹失败过的位置这一轮不再硬夹；
                     # 每次抓/推前等画面停稳。比赛时不能用手分开物块（12-06 用户）
@@ -407,12 +433,13 @@ def main():
                         blobs = scan()
                         if not blobs:
                             break
-                        b, skipped = pl.choose_pick(calib, blobs, missed, st["rigid"])
+                        b, skipped = pl.choose_pick(calib, blobs, missed, st["rigid"], lim())
                         if b is None:
                             if n_push < pl.PUSH_MAX and do_push(blobs):
                                 n_push += 1
                                 continue
                             why = "%d left: no safe grip/push, skipped" % skipped
+                            dump_stuck(blobs, "auto")
                             break
                         if pick_at(b["cx"], b["cy"], b) is False:
                             n_miss += 1
