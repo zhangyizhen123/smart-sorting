@@ -22,8 +22,10 @@ def _mask(a, b, n):
 
 
 def _largest(mask, w, h):
+    """最大连通块；碰到画面边缘的块（如背景照里停靠点夹爪夹着的块露出一角）只在没有别的块时才用。"""
     seen = bytearray(len(mask))
     best = None
+    best_edge = None
     for s in range(len(mask)):
         if not mask[s] or seen[s]:
             continue
@@ -39,8 +41,14 @@ def _largest(mask, w, h):
                     if mask[j] and not seen[j]:
                         seen[j] = 1
                         stack.append(j)
-        if best is None or len(comp) > len(best):
+        edge = any(i % w in (0, w - 1) or i // w in (0, h - 1) for i in comp)
+        if edge:
+            if best_edge is None or len(comp) > len(best_edge):
+                best_edge = comp
+        elif best is None or len(comp) > len(best):
             best = comp
+    if best is None or (best_edge is not None and len(best) < MIN_AREA_SMALL and len(best_edge) > len(best)):
+        return best_edge
     return best
 
 

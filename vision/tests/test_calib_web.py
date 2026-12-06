@@ -181,15 +181,21 @@ class WebOpsTest(unittest.TestCase):
 
 
 class BlockWorld(FakeStm32):
-    """跟踪升降/夹爪：在抓取高度张开 = 块放在当前位置；在抓取高度闭合且块在下面 = 夹起。"""
+    """跟踪升降/夹爪：在抓取高度张开 = 块放下；在抓取高度闭合且块在 10 mm 内 = 夹起。
+    块在夹爪里的偏心（off）夹起时保留、不会自动居中（最坏情况），放下时再加上 slip。"""
 
-    def __init__(self, pick_us, slip=None):
+    GRAB_R10 = 100
+
+    def __init__(self, pick_us, slip=None, every=(0, 0)):
         super().__init__()
         self.lift = 1700
         self.pick_us = pick_us
         self.block = None          # 托盘上的块 (x10, y10)；None = 在夹爪里
+        self.off = (0, 0)          # 块在夹爪里的偏心
         self.slip = slip or {}     # 第 n 次放下时块被碰歪多少 (dx10, dy10)
+        self.every = every         # 每次放下都偏这么多（放块偏移会累积的情况）
         self.drops = 0
+        self.miss = 0
 
     def write(self, data):
         line = data.decode().strip()
@@ -200,10 +206,20 @@ class BlockWorld(FakeStm32):
             if us == wo.GRIP_OPEN_US and self.block is None:
                 self.drops += 1
                 dx, dy = self.slip.get(self.drops, (0, 0))
-                self.block = (self.x10 + dx, self.y10 + dy)
+                self.block = (self.x10 + self.off[0] + dx + self.every[0],
+                              self.y10 + self.off[1] + dy + self.every[1])
             elif us == wo.GRIP_CLOSE_US and self.block is not None:
-                self.block = None
+                ox, oy = self.block[0] - self.x10, self.block[1] - self.y10
+                if math.hypot(ox, oy) <= self.GRAB_R10:
+                    self.off, self.block = (ox, oy), None
+                else:
+                    self.miss += 1
+
         super().write(data)
+
+    def hand_back(self):
+        """人把块放回夹爪正中。"""
+        self.block, self.off = None, (0, 0)
 
 
 class BlockPhoto:
@@ -228,12 +244,30 @@ class BlockPhoto:
         return bytes(v for y in range(sh) for x in range(sw) for v in self._px((x + 0.5) * k, (y + 0.5) * k))
 
 
+class EdgeBgPhoto(BlockPhoto):
+    """背景照：停靠点的夹爪夹着块，右边缘露出一块蓝色。"""
+
+    def _px(self, x, y):
+        if x > 600 and 190 < y < 310:
+            return (30, 30, 200)
+        return super()._px(x, y)
+
+
+class BlockDetectTest(unittest.TestCase):
+    def test_ignores_gripper_block_at_image_edge_in_background(self):
+        import block_detect as bd
+        res = bd.find_block(EdgeBgPhoto(None), BlockPhoto((300.0, 200.0)))
+        self.assertIsNotNone(res)
+        self.assertAlmostEqual(res[0], 300.0, delta=1.0)
+        self.assertAlmostEqual(res[1], 200.0, delta=1.0)
+
+
 class BlockCalTest(unittest.TestCase):
-    def run_bc(self, slip=None):
+    def run_bc(self, slip=None, every=(0, 0), on_pause=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         clock = Clock()
-        dev = BlockWorld(1350, slip)
+        dev = BlockWorld(1350, slip, every)
         link = Stm32Link(dev, clock.now, clock.sleep, start_thread=False)
         dev.link = link
 
@@ -259,7 +293,15 @@ class BlockCalTest(unittest.TestCase):
         with self.assertRaises(wo.OpError):
             o.run("jog", {"axis": "X", "d10": 20})      # 进行中不许别的操作
         n = 0
-        while o.bc_tick():
+        while True:
+            busy = o.bc_tick()
+            if o.bc["state"] == "paused":
+                self.assertIsNotNone(on_pause, o.bc["msg"])
+                on_pause(o, dev)
+                o.run("bc_pause", {})
+                continue
+            if not busy:
+                break
             n += 1
             self.assertLess(n, 500)
         return o, dev, tmp
@@ -287,6 +329,60 @@ class BlockCalTest(unittest.TestCase):
         self.assertEqual(o.bc["state"], "done", o.bc["msg"])
         self.assertIn(6, o.d["fit"]["dropped"])
         self.assertLess(o.d["fit"]["loo_max_mm"], 1.5)
+
+    def test_drift_does_not_accumulate(self):
+        # 每次放下都往 +Y 偏 1.5 mm：只回原放置点夹的话 16 次累积 24 mm，后面就夹不起来
+        o, dev, tmp = self.run_bc(every=(0, 15))
+        self.assertEqual(o.bc["state"], "done", o.bc["msg"])
+        self.assertEqual(dev.miss, 0)
+        self.assertLess(abs(dev.off[1]), 40)
+        self.assertTrue([r for r in o.bc["results"] if r.get("fix_mm")])
+
+    def test_big_slip_pauses_after_photo_and_user_hands_back(self):
+        seen = []
+
+        def hand_back(o, dev):
+            seen.append(o.bc["i"])
+            self.assertIn("偏了", o.bc["msg"])
+            dev.hand_back()
+            o.run("grip", {"open": False})               # 暂停时允许按「闭合」
+            with self.assertRaises(wo.OpError):
+                o.run("jog", {"axis": "X", "d10": 20})
+        o, dev, tmp = self.run_bc(slip={7: (0, 200)}, on_pause=hand_back)
+        self.assertEqual(seen, [7])
+        self.assertEqual(o.bc["state"], "done", o.bc["msg"])
+        self.assertIn(7, o.d["fit"]["dropped"])
+        self.assertLess(o.d["fit"]["loo_max_mm"], 1.5)
+
+    def test_manual_pause_then_nudge_block_rephotographs(self):
+        o_ref = {}
+
+        def nudge(o, dev):
+            self.assertIn("照片已拍", o.bc["msg"])
+            r = o.bc["results"][-1]
+            self.assertIsNotNone(r["px"])                # 人动块之前的数据点保留
+            dev.block = (r["x10"] + 30, r["y10"] - 20)   # 人把块挪了一下，夹爪仍张开
+            o_ref["n"] = len(o.bc["results"])
+
+        def once(o, dev, done=[]):
+            nudge(o, dev)
+            done.append(1)
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        orig = wo.Ops.bc_regrip_target
+        calls = {"n": 0}
+
+        def wrapped(self_, r):
+            calls["n"] += 1
+            if calls["n"] == 3:
+                self_.bc["pause_req"] = True             # 模拟第 3 点进行中按了「暂停」
+            return orig(self_, r)
+        wo.Ops.bc_regrip_target = wrapped
+        self.addCleanup(setattr, wo.Ops, "bc_regrip_target", orig)
+        o, dev, _ = self.run_bc(on_pause=once)
+        self.assertEqual(o.bc["state"], "done", o.bc["msg"])
+        self.assertEqual(dev.miss, 0)
 
     def test_dry_run_visits_corners_then_park_without_releasing(self):
         clock = Clock()

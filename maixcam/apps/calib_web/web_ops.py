@@ -9,6 +9,7 @@ photo 对象只需要 save(path) 和 gray(x0, y0, w, h) -> bytes（灰度，行�
 """
 
 import json
+import math
 import os
 import traceback
 
@@ -36,6 +37,13 @@ BC_GRID = 4                  # 放块标定 4x4 = 16 点
 BC_MIN_SPAN_10 = 300         # 两个角至少相距 30 mm
 BC_SETTLE_MS = 500           # 放下/夹起后等块和夹爪稳定
 BC_MIN_GOOD = 8
+BC_MAX_FIX_10 = 120          # 夹回时按看到的块位置修正，超过 12 mm 就暂停让人把块放回夹爪
+PAUSE = "!"                  # _bc_run yield 这个前缀 = 需要人处理，自动暂停
+BC_FIX_MIN_PTS = 4           # 至少这么多点（X、Y 都有跨度，即 4 个角走完）才按照片修正夹回位置
+BC_HOMOG_PTS = 5             # 这么多点以上用单应（吃下相机斜视的透视），之前用仿射
+BC_FIX_MAX_RMS_10 = 25       # 本轮自拟合残差超过 2.5 mm 就不修正，回原放置点夹
+BC_HELP = ("A 把块放进夹爪正中，按「闭合」再按「暂停/继续」；"
+           "B 把块挪到刚才放下的位置、夹爪保持张开，按「暂停/继续」，会重新拍照找块再去夹")
 
 
 class OpError(Exception):
@@ -84,7 +92,8 @@ class Ops:
         self.st = {"lift": None, "grip": None, "lim": True, "lift_lo": lo, "lift_hi": hi,
                    "pending": None, "photo": None, "photo_seq": 0, "tap": None, "refined": None,
                    "hint": "", "test": None, "zeroed_here": False}
-        self.bc = {"state": "idle", "i": 0, "n": 0, "corners": [None, None], "results": [], "msg": ""}
+        self.bc = {"state": "idle", "i": 0, "n": 0, "corners": [None, None], "results": [], "msg": "",
+                   "pause_req": False}
         self.bc_gen = None
 
     # ------------------------------------------------------------ 数据
@@ -426,7 +435,9 @@ class Ops:
             if j % 2:
                 row.reverse()            # 蛇形走，少走回头路
             pts += [(int(round(x)), int(round(y))) for x in row]
-        return pts
+        # 先走 4 个角：夹回修正用的映射一开始就覆盖整个区域（内插），不靠外推
+        corners = [pts[0], pts[n - 1], pts[-1], pts[-n]] if n % 2 == 0 else [pts[0], pts[n - 1], pts[-n], pts[-1]]
+        return corners + [p for p in pts if p not in corners]
 
     def op_bc_start(self):
         if self.bc["state"] in ("running", "paused"):
@@ -443,7 +454,7 @@ class Ops:
         self.check_route(list(grid) + [(d["park_x10"], d["park_y10"])])
         if not self.st["lim"]:
             self.op_lim(True)            # 放块标定全程开软限位
-        self.bc.update({"state": "running", "i": 0, "n": len(grid), "results": [], "msg": "开始"})
+        self.bc.update({"state": "running", "i": 0, "n": len(grid), "results": [], "msg": "开始", "pause_req": False})
         self.bc_gen = self._bc_run(grid)
         self.hint("放块标定开始：共 %d 点" % len(grid))
 
@@ -460,7 +471,7 @@ class Ops:
         self.check_route(route + [(d["park_x10"], d["park_y10"])])
         if not self.st["lim"]:
             self.op_lim(True)
-        self.bc.update({"state": "running", "i": 0, "n": len(route) + 1, "msg": "试走"})
+        self.bc.update({"state": "running", "i": 0, "n": len(route) + 1, "msg": "试走", "pause_req": False})
         self.bc_gen = self._bc_dry(route)
         self.hint("试走开始：安全高度下走 4 个角再回停靠点，不放块。发现要碰框架就按停止，紧急时直接断 24 V")
 
@@ -475,8 +486,9 @@ class Ops:
 
     def op_bc_pause(self):
         if self.bc["state"] == "running":
-            self.bc["state"] = "paused"
-            self.hint("放块标定已暂停（当前这一步做完才停）")
+            # 只在「拍完照、夹回之前」停：拍照前人动块会弄脏数据点
+            self.bc["pause_req"] = not self.bc["pause_req"]
+            self.hint("这一点拍完照后暂停，拍照前别碰块" if self.bc["pause_req"] else "已取消暂停")
         elif self.bc["state"] == "paused":
             self.bc["state"] = "running"
             self.hint("放块标定继续")
@@ -494,7 +506,12 @@ class Ops:
         if self.bc_gen is None or self.bc["state"] != "running":
             return False
         try:
-            self.bc["msg"] = next(self.bc_gen)
+            msg = next(self.bc_gen)
+            if msg.startswith(PAUSE):
+                msg = msg[len(PAUSE):]
+                self.bc["state"] = "paused"
+                self.hint(msg)
+            self.bc["msg"] = msg
         except StopIteration:
             self.bc_gen = None
         except Exception as e:
@@ -536,12 +553,38 @@ class Ops:
                 photo.save(path)
                 photo.save(self.out_dir + "/bc_last.jpg")
                 res = bd.find_block(bg, photo, self.cam_w, self.cam_h)
-                self.bc["results"].append({"id": i + 1, "x10": x10, "y10": y10, "photo": path,
-                                           "px": None if res is None else [round(res[0], 2), round(res[1], 2)],
-                                           "area": None if res is None else res[2]})
-                self.log("bc point", i + 1, x10, y10, res)
+                r = {"id": i + 1, "x10": x10, "y10": y10, "photo": path,
+                     "px": None if res is None else [round(res[0], 2), round(res[1], 2)],
+                     "area": None if res is None else res[2]}
+                target, problem = self.bc_regrip_target(r)
+                self.bc["results"].append(r)
+                self.log("bc point", i + 1, x10, y10, res, "regrip", target, problem)
+                if problem:
+                    r["px"] = None               # 这一点不参与拟合
+                if problem or self.bc["pause_req"]:
+                    # 照片已经拍完、数据点已记下，这时候人动块不影响标定
+                    self.bc["pause_req"] = False
+                    why = ("第 %d 点%s" % (i + 1, problem)) if problem else "第 %d 点照片已拍，已暂停" % (i + 1)
+                    yield PAUSE + why + "：" + BC_HELP
+                    target = None
+                    while self.st["grip"] != GRIP_CLOSE_US:
+                        yield "%d/%d 重新拍照找块" % (i + 1, len(grid))
+                        res2 = bd.find_block(bg, self.grab_photo(), self.cam_w, self.cam_h)
+                        target, p2 = self.bc_regrip_target({"x10": x10, "y10": y10,
+                                                            "px": None if res2 is None else [res2[0], res2[1]]})
+                        self.log("bc retry", i + 1, res2, target, p2)
+                        if not p2:
+                            break
+                        target = None
+                        yield PAUSE + "还是" + p2 + "：" + BC_HELP
+                    if target is None:
+                        continue                 # 人已经把块放进夹爪并闭合（regrip=None → 下一点偏心为 0）
+                    r["grab_px"] = [res2[0], res2[1]]
+                else:
+                    r["grab_px"] = r["px"]
+                r["regrip"] = list(target)
                 yield "%d/%d 夹回" % (i + 1, len(grid))
-                self.go_safe_then(x10, y10)
+                self.go_safe_then(*target)
                 self.set_lift(pick)
                 self.op_grip(False)
                 self.sleep_ms(BC_SETTLE_MS)
@@ -557,15 +600,142 @@ class Ops:
                 except Exception:
                     pass
 
+    @staticmethod
+    def bc_chain(results, skip=()):
+        """把本轮数据整理成方程。块在夹爪里的偏心夹起后保持不变，所以相邻两次放下的块位置之差
+        = 天车从「上次夹回的位置」走到「这次放置点」的距离（加放下时的小滑动），这和映射准不准无关：
+          链接 j：f(p_j) - f(上点夹回时的块像素) = P_j - T_{j-1}
+          锚点 j：f(p_j) = P_j（第一点，或人刚把块放进夹爪正中，偏心为 0）"""
+        anchors, links = [], []
+        prev = None
+        for r in results:
+            if r["px"] is not None and r["id"] not in skip:
+                if prev is None or prev.get("regrip") is None:
+                    anchors.append((r["id"], r["px"], (r["x10"], r["y10"])))
+                elif prev.get("grab_px") is not None:
+                    links.append((r["id"], r["px"], prev["grab_px"],
+                                  (r["x10"] - prev["regrip"][0], r["y10"] - prev["regrip"][1])))
+            prev = r
+        return anchors, links
+
+    @staticmethod
+    def fit_chain(anchors, links, homog):
+        """最小二乘求 像素 -> 机器坐标(0.1 mm)：仿射（线性，一步）或单应（高斯牛顿）。返回 (f, 各方程残差)。"""
+        pts = [a[1] for a in anchors] + [l[1] for l in links] + [l[2] for l in links]
+        u0 = sum(p[0] for p in pts) / len(pts)
+        v0 = sum(p[1] for p in pts) / len(pts)
+
+        def F(q, p):
+            u, v = (p[0] - u0) / 100.0, (p[1] - v0) / 100.0
+            w = 1.0 + q[6] * u + q[7] * v
+            return (q[0] * u + q[1] * v + q[2]) / w, (q[3] * u + q[4] * v + q[5]) / w
+
+        def res(q):
+            out = []
+            for _, p, m in anchors:
+                x, y = F(q, p)
+                out += [x - m[0], y - m[1]]
+            for _, p, g, d in links:
+                x1, y1 = F(q, p)
+                x0, y0 = F(q, g)
+                out += [x1 - x0 - d[0], y1 - y0 - d[1]]
+            return out
+        q = [0.0] * 8
+        # 先两步仿射（线性，一步就到），再放开透视两项做高斯牛顿（从 0 开始透视项的导数是 0）
+        for it in range(12 if homog else 2):
+            npar = 8 if it >= 2 else 6
+            r0 = res(q)
+            cols = []
+            for k in range(npar):
+                h = 1e-6 if k >= 6 else 1e-3
+                q2 = list(q)
+                q2[k] += h
+                cols.append([(a - b) / h for a, b in zip(res(q2), r0)])
+            jtj = [[sum(x * y for x, y in zip(cols[i], cols[j])) for j in range(npar)] for i in range(npar)]
+            jtr = [-sum(x * y for x, y in zip(cols[i], r0)) for i in range(npar)]
+            dq = cm._solve(jtj, jtr)
+            for k in range(npar):
+                q[k] += dq[k]
+            if it >= 2 and max(abs(x) for x in dq[:6]) < 1e-3:
+                break
+        r0 = res(q)
+        per = [math.hypot(r0[2 * i], r0[2 * i + 1]) for i in range(len(r0) // 2)]
+        return (lambda u, v: F(q, (u, v))), per
+
+    def bc_map(self, results, min_pts=BC_FIX_MIN_PTS, skip=()):
+        """用本轮自己的数据求映射（不用旧标定）。返回 (f, 各方程残差, ids) 或 None。"""
+        anchors, links = self.bc_chain(results, skip)
+        used = [r for r in results if r["px"] is not None and r["id"] not in skip]
+        if not anchors or len(anchors) + len(links) < min_pts:
+            return None
+        xs = [r["x10"] for r in used]
+        ys = [r["y10"] for r in used]
+        if max(xs) - min(xs) < BC_MIN_SPAN_10 or max(ys) - min(ys) < BC_MIN_SPAN_10:
+            return None
+        try:
+            f, per = self.fit_chain(anchors, links, homog=len(anchors) + len(links) >= BC_HOMOG_PTS)
+        except ValueError:
+            return None
+        return f, per, [a[0] for a in anchors] + [l[0] for l in links]
+
+    def bc_block_pos(self, results, f):
+        """每点放下时块的位置（0.1 mm）= 放置点 + 块在夹爪里的偏心（上点夹回时块位置 - 夹回位置）。"""
+        out, prev = {}, None
+        for r in results:
+            ox = oy = 0.0
+            if prev is not None and prev.get("regrip") is not None and prev.get("grab_px") is not None:
+                ax, ay = f(*prev["grab_px"])
+                ox, oy = ax - prev["regrip"][0], ay - prev["regrip"][1]
+            out[r["id"]] = (r["x10"] + ox, r["y10"] + oy)
+            prev = r
+        return out
+
+    def bc_regrip_target(self, r):
+        """块放下后常会偏一点，偏心会一次次累积。夹回时按照片里块的实际位置去夹，偏心就清零。
+        返回 ((x10, y10), None) 或 (None, 问题说明)。本轮数据还拟合不出映射时就回原放置点夹。"""
+        if r["px"] is None:
+            return None, "没找到块"
+        m = self.bc_map(self.bc["results"])
+        if m is None or math.sqrt(sum(e * e for e in m[1]) / len(m[1])) > BC_FIX_MAX_RMS_10:
+            return (r["x10"], r["y10"]), None
+        tx, ty = m[0](*r["px"])
+        tx, ty = int(round(tx)), int(round(ty))
+        dist = math.hypot(tx - r["x10"], ty - r["y10"])
+        r["fix_mm"] = round(dist / 10.0, 1)
+        if dist > BC_MAX_FIX_10:
+            return None, "块偏了 %.1f mm" % (dist / 10.0)
+        xlo, xhi, ylo, yhi = self.limits()
+        if not (xlo <= tx <= xhi and ylo <= ty <= yhi):
+            return None, "块偏到限位外"
+        return (tx, ty), None
+
     def _bc_fit(self):
-        good = [r for r in self.bc["results"] if r["px"] is not None]
-        dropped = [r["id"] for r in self.bc["results"] if r["px"] is None]
+        results = self.bc["results"]
+        # 先用链式方程求映射，剔除放下时滑得多的点（它那条链接残差大），
+        # 再把每点的机器坐标定为「放置点 + 块在夹爪里的偏心」，累积偏心就不会混进标定
+        slipped = []
+        m = None
+        while True:
+            m = self.bc_map(results, min_pts=BC_MIN_GOOD, skip=slipped)
+            if m is None or len(slipped) >= 4:
+                break
+            per, ids = m[1], m[2]
+            med = sorted(per)[len(per) // 2]
+            k = max(range(len(per)), key=lambda i: per[i])
+            if per[k] <= max(30.0, 3 * med):
+                break
+            slipped.append(ids[k])
+        pos = self.bc_block_pos(results, m[0]) if m else {r["id"]: (r["x10"], r["y10"]) for r in results}
+        for r in results:
+            r["block10"] = [round(pos[r["id"]][0], 1), round(pos[r["id"]][1], 1)]
+        good = [r for r in results if r["px"] is not None and r["id"] not in slipped]
+        dropped = [r["id"] for r in results if r["px"] is None] + list(slipped)
         while True:
             if len(good) < BC_MIN_GOOD:
                 self.bc["state"] = "error"
                 raise OpError("只有 %d 个点找到了物块（至少 %d）：检查块和托盘颜色是否太接近" % (len(good), BC_MIN_GOOD))
             fit = cm.summarise([tuple(r["px"]) for r in good],
-                               [(r["x10"] / 10.0, r["y10"] / 10.0) for r in good])
+                               [(r["block10"][0] / 10.0, r["block10"][1] / 10.0) for r in good])
             loo = fit["loo_mm"]
             med = sorted(loo)[len(loo) // 2]
             k = max(range(len(loo)), key=lambda i: loo[i])
@@ -577,8 +747,10 @@ class Ops:
         old = [p for p in d["points"] if p.get("via") != "block40"]
         if old:
             d["dot_points_backup"] = old            # 对点标定的点留作后备
-        d["points"] = [{"id": r["id"], "machine_x10": r["x10"], "machine_y10": r["y10"],
-                        "pixel": r["px"], "refined": True, "via": "block40", "photo": r["photo"]} for r in good]
+        d["points"] = [{"id": r["id"], "machine_x10": int(round(r["block10"][0])),
+                        "machine_y10": int(round(r["block10"][1])), "placed_x10": r["x10"],
+                        "placed_y10": r["y10"], "pixel": r["px"], "refined": True, "via": "block40",
+                        "photo": r["photo"]} for r in good]
         refit(d)
         d["fit"]["method"] = "block40"
         d["fit"]["dropped"] = dropped
@@ -597,7 +769,8 @@ class Ops:
         fn = self.OPS.get(name)
         if fn is None:
             raise OpError("未知操作 %s" % name)
-        if self.bc["state"] in ("running", "paused") and name not in ("bc_pause", "bc_stop"):
+        allowed = ("bc_pause", "bc_stop") + (("grip",) if self.bc["state"] == "paused" else ())
+        if self.bc["state"] in ("running", "paused") and name not in allowed:
             raise OpError("放块标定进行中：先停止再做别的")
         self.log("op", name, args)
         return fn(self, **(args or {}))
@@ -632,6 +805,7 @@ class Ops:
                 "loo_max_mm": None if fit.get("loo_max_mm") is None else round(fit["loo_max_mm"], 2)},
             "camera": [self.cam_w, self.cam_h],
             "bc": {"state": self.bc["state"], "i": self.bc["i"], "n": self.bc["n"], "msg": self.bc["msg"],
+                   "pause_req": self.bc["pause_req"],
                    "corners": [None if c is None else [c[0] / 10.0, c[1] / 10.0] for c in self.bc["corners"]],
                    "results": [{"id": r["id"], "x": r["x10"] / 10.0, "y": r["y10"] / 10.0, "px": r["px"]}
                                for r in self.bc["results"]]},
