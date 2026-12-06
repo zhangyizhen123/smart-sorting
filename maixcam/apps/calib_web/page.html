@@ -39,7 +39,8 @@ table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid #333;pa
   <fieldset><legend>放块标定（推荐）</legend>
    夹爪夹一个 40 mm 正方体，天车走 4×4 网格自动放块、拍照、找块中心。<br>
    <button data-op='bc_corner' data-a='{"idx":0}'>角 1</button><button data-op='bc_corner' data-a='{"idx":1}'>角 2</button>
-   <button data-op='bc_dry'>试走（不放块）</button><button data-op='bc_start' class="on">开始</button><button data-op='bc_pause'>暂停/继续</button><button data-op='bc_stop' class="warn">停止</button>
+   <button data-op='bc_dry'>试走（不放块）</button><button data-op='bc_start' class="on">开始</button><button data-op='bc_pause' title="拍完当前这一点的照片后才停，拍照前别碰块">暂停/继续</button><button data-op='bc_stop' class="warn">停止</button>
+   <br><small>要动手摆块：按「暂停/继续」，等它拍完这一点的照片、停下后再动；块偏太多或没找到会自动停。</small>
    <div id="bc"></div><img id="bcimg" style="width:100%;display:none" alt="最近一张放块照片"></fieldset>
   <fieldset><legend>对点标定（后备）</legend>
    <button data-op='rec'>记录点（先降到圆点上）</button><br>
@@ -70,7 +71,7 @@ function show(s){S=s;const p=s.pos;
   const f=s.fit; $('fit').innerHTML=f?`留一误差 <b class="${f.loo_max_mm<=2?'ok':'bad'}">${f.loo_rms_mm} mm（最大 ${f.loo_max_mm}）</b>，拟合 ${f.fit_rms_mm}`:`点数 ${s.points.length}（满 6 个算误差）`;
   $('pts').innerHTML='<tr><th>#</th><th>X</th><th>Y</th><th>µs</th><th>留一</th></tr>'+s.points.map(q=>`<tr><td>${q.id}</td><td>${q.x.toFixed(1)}</td><td>${q.y.toFixed(1)}</td><td>${q.lift_us}</td><td class="${q.loo_mm>2?'bad':''}">${q.loo_mm??''}</td></tr>`).join('');
   $('rec').textContent=`停靠 ${s.park||'-'}  投放 ${s.drop||'-'}  安全 ${s.safe_us??'-'}  抓取 ${s.pick_us??'-'}`;
-  const b=s.bc;$('bc').textContent=`角1 ${b.corners[0]||'-'}  角2 ${b.corners[1]||'-'}  状态 ${b.state} ${b.i}/${b.n} ${b.msg||''}`+(s.method==='block40'?'（当前标定来自放块）':'');
+  const b=s.bc;$('bc').textContent=`角1 ${b.corners[0]||'-'}  角2 ${b.corners[1]||'-'}  状态 ${b.state} ${b.i}/${b.n} ${b.msg||''}${b.pause_req?'（拍完这点照片后暂停）':''}`+(s.method==='block40'?'（当前标定来自放块）':'');
   if(b.results.length&&b.results.length!==bcN){bcN=b.results.length;$('bcimg').style.display='block';$('bcimg').src='/bc.jpg?k='+K+'&n='+bcN}
   if(s.pending&&s.photo_seq!==photoSeq){photoSeq=s.photo_seq;$('img').src='/photo.jpg?k='+K+'&s='+photoSeq}
   draw()}
