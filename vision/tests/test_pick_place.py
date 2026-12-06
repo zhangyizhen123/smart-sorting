@@ -179,6 +179,47 @@ class LiftBySizeTest(unittest.TestCase):
                 self.assertGreater(tip, prev)
             prev = tip
 
+    def iso_blob(self, mx, my, d_mm, aspect=1.0):
+        b = self.blob(mx, my, d_mm)
+        side = math.sqrt(b["area"])
+        b["bbox"] = (0, 0, int(side * aspect), int(side))
+        return b
+
+    def test_change_fraction(self):
+        a = bytes([10, 20, 30] * 100)
+        self.assertEqual(self.pl.change_fraction(a, a), 0.0)
+        b = bytearray(a)
+        b[0:15] = bytes([200, 20, 30] * 5)
+        self.assertAlmostEqual(self.pl.change_fraction(a, bytes(b)), 0.05)
+        self.assertEqual(self.pl.change_fraction(a, a[:30]), 1.0)
+
+    def test_choose_pick_prefers_isolated_block(self):
+        touching = [self.iso_blob(60, 20, 40), self.iso_blob(95, 20, 30)]   # 间隙 0：夹爪下不去
+        lone = self.iso_blob(150, 60, 20)
+        blobs = touching + [lone]
+        pick, skipped = self.pl.choose_pick(self.calib, blobs)
+        self.assertIs(pick, lone)
+        self.assertEqual(skipped, 2)
+        self.assertFalse(touching[0]["isolated"] or touching[1]["isolated"])
+        # 大的优先：两个都孤立时挑大的
+        big = self.iso_blob(40, -30, 40)
+        pick, skipped = self.pl.choose_pick(self.calib, [lone, big])
+        self.assertIs(pick, big)
+        self.assertEqual(skipped, 0)
+
+    def test_choose_pick_skips_stacks_and_missed_positions(self):
+        stack = self.iso_blob(95, 20, 90)                 # 几块连成一片
+        long_ = self.iso_blob(40, -30, 30, aspect=2.5)    # 两块并排粘连成长条
+        lone = self.iso_blob(150, 60, 20)
+        pick, skipped = self.pl.choose_pick(self.calib, [stack, long_, lone])
+        self.assertIs(pick, lone)
+        self.assertEqual(skipped, 2)
+        self.assertTrue(stack["cluster"] and long_["cluster"])
+        missed = [(1505, 595)]                            # 刚在这里夹空过
+        pick, skipped = self.pl.choose_pick(self.calib, [lone], missed)
+        self.assertIsNone(pick)
+        self.assertEqual(skipped, 1)
+
 
 class World:
     def __init__(self):

@@ -252,3 +252,62 @@ def pick_plan(calib, target10, grip_open, grip_close, slot=None, pick_us=None):
     steps += [("move", calib["drop_x10"], calib["drop_y10"]), ("grip", grip_open),
               ("wait", 400), ("move", calib["park_x10"], calib["park_y10"])]
     return steps
+
+
+# ---------------------------------------------------------------- 画面静止 / 选块（2026-12-06）
+SETTLE_THR = 45            # 两帧任一通道差超过它算「变了」（与背景差分同一阈值）
+SETTLE_FRAC = 0.002        # 变化像素占比低于它算静止（小图 160x120 约 38 个像素）
+GRIP_CLEAR_MM = 10.0       # 物块边缘到最近的别的物块至少要空出这么多，夹爪手指才下得去
+CLUSTER_MM = 75.0          # 等效直径超过它多半是几块挨在一起被当成一块（单个 40 mm 块含侧面、影子约 55~67）
+CLUSTER_ASPECT = 1.8       # 外接框长宽比超过它也当成挨在一起
+MISS_SKIP_MM = 15.0        # 这一轮 AUTO 里夹失败过的位置附近不再硬夹
+
+
+def change_fraction(a, b, thr=SETTLE_THR):
+    """两张同尺寸 RGB888 小图里变化像素的占比。"""
+    n = len(a) // 3
+    if n == 0 or len(b) != len(a):
+        return 1.0
+    changed = 0
+    for i in range(0, 3 * n, 3):
+        if abs(a[i] - b[i]) > thr or abs(a[i + 1] - b[i + 1]) > thr or abs(a[i + 2] - b[i + 2]) > thr:
+            changed += 1
+    return changed / float(n)
+
+
+def annotate_clearance(calib, blobs, clear_mm=GRIP_CLEAR_MM, cluster_mm=CLUSTER_MM):
+    """给每个检测框标上 d_mm（等效直径）、clear_mm（到最近别的块的空隙）、cluster、isolated。"""
+    pos = []
+    for b in blobs:
+        b["d_mm"] = footprint_mm(calib, b)
+        m = b.get("m10") or pixel_to_machine10(calib, b["cx"], b["cy"])
+        pos.append((m[0] / 10.0, m[1] / 10.0))
+    for i, b in enumerate(blobs):
+        gap = float("inf")
+        for j, o in enumerate(blobs):
+            if i != j:
+                d = math.hypot(pos[i][0] - pos[j][0], pos[i][1] - pos[j][1])
+                gap = min(gap, d - b["d_mm"] / 2.0 - o["d_mm"] / 2.0)
+        bw, bh = b["bbox"][2], b["bbox"][3]
+        aspect = max(bw, bh) / float(max(1, min(bw, bh)))
+        b["clear_mm"] = gap
+        b["cluster"] = b["d_mm"] > cluster_mm or aspect > CLUSTER_ASPECT
+        b["isolated"] = (not b["cluster"]) and gap >= clear_mm
+    return blobs
+
+
+def choose_pick(calib, blobs, missed=()):
+    """挑下一个要抓的块：只挑孤立的（周围夹爪下得去、不是几块粘在一起），大的优先；
+    夹失败过的位置附近跳过。返回 (blob 或 None, 被跳过的块数)。"""
+    annotate_clearance(calib, blobs)
+    ok, skipped = [], 0
+    for b in blobs:
+        m = b.get("m10") or pixel_to_machine10(calib, b["cx"], b["cy"])
+        near_miss = any(math.hypot(m[0] - x, m[1] - y) / 10.0 < MISS_SKIP_MM for x, y in missed)
+        if b["isolated"] and not near_miss:
+            ok.append(b)
+        else:
+            skipped += 1
+    ok.sort(key=lambda b: -b["area"])
+    return (ok[0] if ok else None), skipped
+
