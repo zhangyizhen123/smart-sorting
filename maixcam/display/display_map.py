@@ -12,14 +12,27 @@ SHAPE_NAMES_ZH = {
 # qing = 实物的中蓝/钴蓝，屏幕上写「蓝色」（用户口径：红绿蓝白）。
 # 若组委会官方颜色名不是「蓝」，只改这里和屏幕图片，不动别处。
 COLOR_NAMES_ZH = {
-    "white": "白色", "qing": "蓝色", "skyblue": "天蓝色", "yellow": "黄色", "red": "红色",
-    "gray": "灰色", "green": "绿色", "purple": "紫色", "black": "黑色", "orange": "橙色",
+    "white": "白色", "qing": "蓝色", "blue": "蓝色", "cyan": "青色", "pink": "粉色",
+    "skyblue": "天蓝色", "yellow": "黄色", "red": "红色", "gray": "灰色",
+    "green": "绿色", "purple": "紫色", "black": "黑色", "orange": "橙色",
 }
 
 # 第一次验收范围；顺序决定图片资源 ID，改动后必须同步重导屏幕工程里的图片。
 DISPLAY_SHAPES = ("cube", "cylinder", "cone", "sphere")
 DISPLAY_COLORS = ("white", "red", "green", "qing")
 DISPLAY_ORDER = tuple((s, c) for s in DISPLAY_SHAPES for c in DISPLAY_COLORS)
+BLANK_PIC_ID = 16
+BG_GRID_PIC_ID = 17
+
+SHAPE_ALIAS = {"tetrahedron": "cone"}
+COLOR_ALIAS = {"blue": "qing"}
+
+
+def normalize_key(shape, color):
+    """归一颜色/形状别名（blue->qing、tetrahedron->cone）。"""
+    s = str(shape).strip().lower()
+    c = str(color).strip().lower()
+    return (SHAPE_ALIAS.get(s, s), COLOR_ALIAS.get(c, c))
 
 
 def pic_id(shape, color):
@@ -30,9 +43,27 @@ def pic_id(shape, color):
         raise KeyError((shape, color))
 
 
+def safe_pic_id(shape, color, fallback=BLANK_PIC_ID):
+    """支持别名并在超范围时返回空白图 ID，避免中断抓取。"""
+    s, c = normalize_key(shape, color)
+    try:
+        return DISPLAY_ORDER.index((s, c))
+    except ValueError:
+        return fallback
+
+
 def item_name(shape, color):
     """如 ('cube','red') -> '红色正方体'。"""
     return COLOR_NAMES_ZH[color] + SHAPE_NAMES_ZH[shape]
+
+
+def safe_item_name(shape, color):
+    """支持别名与超范围类别的中文名称（未知标签保留可读兜底，不抛异常）。"""
+    raw_c = str(color).strip().lower()
+    s, c = normalize_key(shape, raw_c)
+    c_zh = COLOR_NAMES_ZH.get(raw_c) or COLOR_NAMES_ZH.get(c, raw_c)
+    s_zh = SHAPE_NAMES_ZH.get(s, s)
+    return c_zh + s_zh
 
 
 def image_filename(shape, color):
