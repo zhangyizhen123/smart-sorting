@@ -86,15 +86,18 @@ def in_limits(lim, x10, y10):
 
 
 # ---------------------------------------------------------------- detection
-def detect_blobs(bg, cur, w, h, scale=1, thr=45, min_area=12, max_area=None, ignore=None):
+def detect_blobs(bg, cur, w, h, scale=1, thr=45, min_area=12, max_area=None, ignore=None, split=False):
     """Find objects that differ from the empty-tray background.
 
     ``bg`` / ``cur`` are RGB888 bytes of the same small frame (w x h).  A pixel is
     foreground when any channel differs by more than ``thr``.  4-connected regions
     with ``min_area`` <= area <= ``max_area`` (in small-frame pixels) are returned,
     largest first, as dicts with centroid / bbox in full-resolution pixels
-    (small coords * ``scale``), area, and the mean RGB of ``cur`` over the region.
+    (small coords * ``scale``), area, second moments ``cov`` (full-res px^2) and the
+    mean RGB of ``cur`` over the region.
     ``ignore`` is an optional (x, y, w, h) rectangle in small-frame pixels to skip.
+    ``split``: 挨在一起的块（连成一片的区域）用腐蚀找「核」再按最近核分开，
+    分出来的每块带 ``group``（同一片区域的编号）。分不开的保持一块。
     """
     n = w * h
     if len(bg) < n * 3 or len(cur) < n * 3:
@@ -113,46 +116,136 @@ def detect_blobs(bg, cur, w, h, scale=1, thr=45, min_area=12, max_area=None, ign
             for xx in range(max(0, ix), min(w, ix + iw)):
                 mask[yy * w + xx] = 0
     blobs = []
+    group = 0
     for start in range(n):
         if mask[start] != 1:
             continue
         mask[start] = 2
         stack = [start]
-        sx = sy = cnt = 0
-        sr = sg = sb = 0
-        x0, y0, x1, y1 = w, h, -1, -1
+        pix = []
         while stack:
             i = stack.pop()
+            pix.append(i)
             x, y = i % w, i // w
-            sx += x
-            sy += y
-            cnt += 1
-            j = 3 * i
-            sr += cur[j]
-            sg += cur[j + 1]
-            sb += cur[j + 2]
-            if x < x0:
-                x0 = x
-            if x > x1:
-                x1 = x
-            if y < y0:
-                y0 = y
-            if y > y1:
-                y1 = y
             for k in ((i - 1) if x > 0 else -1, (i + 1) if x < w - 1 else -1,
                       (i - w) if y > 0 else -1, (i + w) if y < h - 1 else -1):
                 if k >= 0 and mask[k] == 1:
                     mask[k] = 2
                     stack.append(k)
-        if min_area <= cnt <= max_area:
-            blobs.append({
-                "cx": (sx / cnt + 0.5) * scale, "cy": (sy / cnt + 0.5) * scale,
-                "area": cnt * scale * scale,
-                "bbox": (x0 * scale, y0 * scale, (x1 - x0 + 1) * scale, (y1 - y0 + 1) * scale),
-                "rgb": (sr // cnt, sg // cnt, sb // cnt),
-            })
+        if not (min_area <= len(pix) <= max_area):
+            continue
+        parts = split_region(pix, w, h, min_area) if split else [pix]
+        for part in parts:
+            b = _blob_from(part, w, scale, cur)
+            if len(parts) > 1:
+                b["group"] = group
+            blobs.append(b)
+        group += 1
     blobs.sort(key=lambda b: -b["area"])
     return blobs
+
+
+def _blob_from(pix, w, scale, cur):
+    cnt = len(pix)
+    sx = sy = sxx = syy = sxy = 0
+    sr = sg = sb = 0
+    x0 = y0 = 1 << 30
+    x1 = y1 = -1
+    for i in pix:
+        x, y = i % w, i // w
+        sx += x
+        sy += y
+        sxx += x * x
+        syy += y * y
+        sxy += x * y
+        j = 3 * i
+        sr += cur[j]
+        sg += cur[j + 1]
+        sb += cur[j + 2]
+        x0, x1, y0, y1 = min(x0, x), max(x1, x), min(y0, y), max(y1, y)
+    mx, my = sx / cnt, sy / cnt
+    s2 = scale * scale
+    # 每个像素是 1x1 的小方格，方差加 1/12
+    cov = ((sxx / cnt - mx * mx + 1 / 12.0) * s2, (syy / cnt - my * my + 1 / 12.0) * s2,
+           (sxy / cnt - mx * my) * s2)
+    return {
+        "cx": (mx + 0.5) * scale, "cy": (my + 0.5) * scale,
+        "area": cnt * s2,
+        "bbox": (x0 * scale, y0 * scale, (x1 - x0 + 1) * scale, (y1 - y0 + 1) * scale),
+        "rgb": (sr // cnt, sg // cnt, sb // cnt),
+        "cov": cov,
+    }
+
+
+SPLIT_MAX_ERODE = 6        # 最多腐蚀几圈（小图像素）；两个相切的圆 1 圈就断开
+SPLIT_MIN_CORE = 2         # 核至少几个像素
+SPLIT_MIN_FRAC = 0.12      # 分出来的每块至少占整片的这么多（防止把影子、毛边当成一块）
+
+
+def _components(cells, w, h):
+    seen = set()
+    out = []
+    for s0 in cells:
+        if s0 in seen:
+            continue
+        seen.add(s0)
+        stack, comp = [s0], []
+        while stack:
+            i = stack.pop()
+            comp.append(i)
+            x = i % w
+            for k in ((i - 1) if x > 0 else -1, (i + 1) if x < w - 1 else -1, i - w, i + w):
+                if k in cells and k not in seen:
+                    seen.add(k)
+                    stack.append(k)
+        out.append(comp)
+    return out
+
+
+def split_region(pix, w, h, min_area=1):
+    """把一片前景（像素下标列表）分成几块：一圈圈腐蚀，直到断成 >= 2 个核，
+    再从各个核同时往外长回原来的区域（离哪个核近就归哪块）。分不开返回 [pix]。
+
+    相切的球、圆柱、错开摆的方块中间有「细腰」，几圈就断开；两个方块整面贴在一起没有细腰，
+    分不开，交给推开策略。
+    """
+    region = set(pix)
+    cur = region
+    for _ in range(SPLIT_MAX_ERODE):
+        nxt = set()
+        for i in cur:
+            x = i % w
+            if x > 0 and x < w - 1 and (i - 1) in cur and (i + 1) in cur and (i - w) in cur and (i + w) in cur:
+                nxt.add(i)
+        cur = nxt
+        if not cur:
+            break
+        cores = [c for c in _components(cur, w, h) if len(c) >= SPLIT_MIN_CORE]
+        if len(cores) < 2:
+            continue
+        label = {}
+        frontier = []
+        for ci, c in enumerate(cores):
+            for i in c:
+                label[i] = ci
+                frontier.append(i)
+        while frontier:
+            nf = []
+            for i in frontier:
+                x = i % w
+                for k in ((i - 1) if x > 0 else -1, (i + 1) if x < w - 1 else -1, i - w, i + w):
+                    if k in region and k not in label:
+                        label[k] = label[i]
+                        nf.append(k)
+            frontier = nf
+        parts = [[] for _ in cores]
+        for i in pix:
+            parts[label.get(i, 0)].append(i)
+        need = max(min_area, SPLIT_MIN_FRAC * len(pix))
+        if all(len(p) >= need for p in parts):
+            return parts
+        return [pix]
+    return [pix]
 
 
 def color_name(rgb):
@@ -257,10 +350,25 @@ def pick_plan(calib, target10, grip_open, grip_close, slot=None, pick_us=None):
 # ---------------------------------------------------------------- 画面静止 / 选块（2026-12-06）
 SETTLE_THR = 45            # 两帧任一通道差超过它算「变了」（与背景差分同一阈值）
 SETTLE_FRAC = 0.002        # 变化像素占比低于它算静止（小图 160x120 约 38 个像素）
-GRIP_CLEAR_MM = 10.0       # 物块边缘到最近的别的物块至少要空出这么多，夹爪手指才下得去
+# 夹爪几何（docs/夹爪平行连杆改造说明.md：两指连线平行于天车 X 轴；开口、指厚待卡尺实测）
+FINGER_AXIS = "x"          # machine_calib.json 里 finger_axis 可改成 "y"
+FINGER_OPEN_MM = 55.0      # GRIP_OPEN(1900 us) 时两指内侧间距
+FINGER_T_MM = 6.0          # 指厚（开合方向）
+FINGER_W_MM = 16.0         # 指宽（垂直开合方向）
+FINGER_MARGIN_MM = 3.0
 CLUSTER_MM = 75.0          # 等效直径超过它多半是几块挨在一起被当成一块（单个 40 mm 块含侧面、影子约 55~67）
-CLUSTER_ASPECT = 1.8       # 外接框长宽比超过它也当成挨在一起
+CLUSTER_RATIO = 1.7        # 长轴/短轴超过它也当成几块并排（长方体侧放也会这样，推一次不散就当一块）
 MISS_SKIP_MM = 15.0        # 这一轮 AUTO 里夹失败过的位置附近不再硬夹
+# 推开（12-06：比赛时不能用手分开，挨在一起的块用合拢的夹爪在低处推开一小段）
+PUSHER_R_MM = 10.0         # 合拢夹爪当推头，按半径 10 mm 的圆算
+PUSH_MM = 25.0             # 把物块推开的距离（推头碰到物块后再走这么远）
+PUSH_STEP_MM = 6.0         # 分几小段走，慢一点，球、圆柱不容易被弹飞
+PUSH_TIP_MM = 4.0          # 推的时候指尖离托盘高度
+PUSH_GAP_MM = 3.0          # 推头落下的位置离最近物块至少空这么多
+TRAY_MARGIN_MM = 5.0       # 推完物块中心不出标定点围成的范围外这么多；推头落点也一样
+PUSH_MAX = 6               # 一轮 AUTO 最多推几次
+PUSH_REPEAT_MM = 15.0      # 同一处最多推 2 次
+RIGID_TOL = 0.2            # 推过之后面积、长宽比变化都在 20% 内 -> 是一整块（如侧放的长方体）
 
 
 def change_fraction(a, b, thr=SETTLE_THR):
@@ -275,31 +383,86 @@ def change_fraction(a, b, thr=SETTLE_THR):
     return changed / float(n)
 
 
-def annotate_clearance(calib, blobs, clear_mm=GRIP_CLEAR_MM, cluster_mm=CLUSTER_MM):
-    """给每个检测框标上 d_mm（等效直径）、clear_mm（到最近别的块的空隙）、cluster、isolated。"""
-    pos = []
+def _jac(calib, cx, cy):
+    """像素 -> 托盘平面 mm 的局部线性化：返回 (中心 mm, 2x2 矩阵 mm/px)。"""
+    m = fit_matrix(calib)
+    p0 = cm.project(m, (cx, cy))
+    px = cm.project(m, (cx + 10.0, cy))
+    py = cm.project(m, (cx, cy + 10.0))
+    return p0, ((px[0] - p0[0]) / 10.0, (py[0] - p0[0]) / 10.0,
+                (px[1] - p0[1]) / 10.0, (py[1] - p0[1]) / 10.0)
+
+
+def shape_mm(calib, b):
+    """托盘平面上的形状：中心、长轴方向（单位向量）、长/短轴标准差（mm）。"""
+    p0, (a, bb, c, d) = _jac(calib, b["cx"], b["cy"])
+    sxx, syy, sxy = b.get("cov") or (b["area"] / 12.0, b["area"] / 12.0, 0.0)
+    # C' = J C J^T
+    m00 = a * a * sxx + 2 * a * bb * sxy + bb * bb * syy
+    m11 = c * c * sxx + 2 * c * d * sxy + d * d * syy
+    m01 = a * c * sxx + (a * d + bb * c) * sxy + bb * d * syy
+    tr, det = m00 + m11, m00 * m11 - m01 * m01
+    disc = math.sqrt(max(0.0, tr * tr / 4 - det))
+    l1, l2 = tr / 2 + disc, max(1e-6, tr / 2 - disc)
+    ang = 0.5 * math.atan2(2 * m01, m00 - m11)
+    return {"c": (p0[0], p0[1]), "u": (math.cos(ang), math.sin(ang)),
+            "s1": math.sqrt(max(l1, 1e-6)), "s2": math.sqrt(l2), "cov": (m00, m11, m01)}
+
+
+def finger_axis(calib):
+    return (0.0, 1.0) if str(calib.get("finger_axis", FINGER_AXIS)).lower() == "y" else (1.0, 0.0)
+
+
+def _circle_hits_fingers(c, r_in, axis, q, rq):
+    """夹爪两指下落并合拢扫过的两个矩形，是否碰到圆心 q、半径 rq 的物块。"""
+    dx, dy = q[0] - c[0], q[1] - c[1]
+    u = abs(dx * axis[0] + dy * axis[1])
+    v = abs(-dx * axis[1] + dy * axis[0])
+    lo = r_in
+    hi = FINGER_OPEN_MM / 2 + FINGER_T_MM + FINGER_MARGIN_MM
+    hw = FINGER_W_MM / 2 + FINGER_MARGIN_MM
+    du = max(lo - u, 0.0, u - hi)
+    dv = max(v - hw, 0.0)
+    return math.hypot(du, dv) < rq
+
+
+def annotate_clearance(calib, blobs, rigid=()):
+    """给每个检测框标上 d_mm（等效直径）、shape、cluster（几块连成一片没分开）、
+    blocked（夹爪两指方向上有别的块）、isolated（可以直接抓）。
+
+    ``rigid``：推过一次仍是同一形状的位置（mm），那里的长条当成一整块。
+    """
+    axis = finger_axis(calib)
     for b in blobs:
         b["d_mm"] = footprint_mm(calib, b)
-        m = b.get("m10") or pixel_to_machine10(calib, b["cx"], b["cy"])
-        pos.append((m[0] / 10.0, m[1] / 10.0))
-    for i, b in enumerate(blobs):
+        b["shape"] = shape_mm(calib, b)
+        b["mm"] = b["shape"]["c"]
+    for b in blobs:
+        sh = b["shape"]
+        ratio = sh["s1"] / sh["s2"]
+        is_rigid = any(math.hypot(sh["c"][0] - x, sh["c"][1] - y) < 30.0 for x, y in rigid)
+        b["cluster"] = b["d_mm"] > CLUSTER_MM or (ratio > CLUSTER_RATIO and not is_rigid)
+        # 沿两指方向的宽度（均匀长方形宽 = sqrt(12) * 标准差）
+        cxx, cyy, cxy = sh["cov"]
+        var_a = axis[0] * axis[0] * cxx + 2 * axis[0] * axis[1] * cxy + axis[1] * axis[1] * cyy
+        b["width_mm"] = math.sqrt(12.0 * max(var_a, 0.0))
+        r_in = min(b["d_mm"] / 2.0, FINGER_OPEN_MM / 2.0 - 5.0)
+        b["blocked_by"] = [j for j, o in enumerate(blobs)
+                           if o is not b and _circle_hits_fingers(sh["c"], r_in, axis, o["mm"], o["d_mm"] / 2.0)]
         gap = float("inf")
-        for j, o in enumerate(blobs):
-            if i != j:
-                d = math.hypot(pos[i][0] - pos[j][0], pos[i][1] - pos[j][1])
-                gap = min(gap, d - b["d_mm"] / 2.0 - o["d_mm"] / 2.0)
-        bw, bh = b["bbox"][2], b["bbox"][3]
-        aspect = max(bw, bh) / float(max(1, min(bw, bh)))
+        for o in blobs:
+            if o is not b:
+                gap = min(gap, math.hypot(sh["c"][0] - o["mm"][0], sh["c"][1] - o["mm"][1])
+                          - b["d_mm"] / 2.0 - o["d_mm"] / 2.0)
         b["clear_mm"] = gap
-        b["cluster"] = b["d_mm"] > cluster_mm or aspect > CLUSTER_ASPECT
-        b["isolated"] = (not b["cluster"]) and gap >= clear_mm
+        b["isolated"] = not b["cluster"] and not b["blocked_by"]
     return blobs
 
 
-def choose_pick(calib, blobs, missed=()):
-    """挑下一个要抓的块：只挑孤立的（周围夹爪下得去、不是几块粘在一起），大的优先；
+def choose_pick(calib, blobs, missed=(), rigid=()):
+    """挑下一个要抓的块：两指方向上没有别的块、不是几块连成一片的；大的优先。
     夹失败过的位置附近跳过。返回 (blob 或 None, 被跳过的块数)。"""
-    annotate_clearance(calib, blobs)
+    annotate_clearance(calib, blobs, rigid)
     ok, skipped = [], 0
     for b in blobs:
         m = b.get("m10") or pixel_to_machine10(calib, b["cx"], b["cy"])
@@ -311,3 +474,109 @@ def choose_pick(calib, blobs, missed=()):
     ok.sort(key=lambda b: -b["area"])
     return (ok[0] if ok else None), skipped
 
+
+def tray_box(calib):
+    """标定时物块中心到过的范围（mm），推的时候不出这个框；没有标定点返回 None。"""
+    pts = [(p["machine_x10"] / 10.0, p["machine_y10"] / 10.0) for p in calib.get("points") or []
+           if p.get("machine_x10") is not None]
+    if len(pts) < 3:
+        return None
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return (min(xs), max(xs), min(ys), max(ys))
+
+
+def _in_box(box, p, margin):
+    return box[0] - margin <= p[0] <= box[1] + margin and box[2] - margin <= p[1] <= box[3] + margin
+
+
+def plan_push(calib, blobs, pushed=()):
+    """没有能直接抓的块时，挑一处推开。返回 dict(start, end, target, n, score) 或 None（mm）。
+
+    - 连成一片分不开的：沿长轴走到一端（约一个块的位置），垂直长轴把那一端推出去；
+    - 分开了但两指方向被邻块挡住的：垂直于「它到挡它的块」的方向推，侧向错开。
+    推头落点必须是空地（离所有块 >= PUSH_GAP_MM），推完物块不出托盘范围，
+    朝空地多的一边推；同一处最多推 2 次。都不行就返回 None（跳过）。
+    """
+    box = tray_box(calib)
+    if box is None:
+        return None
+    if blobs and "shape" not in blobs[0]:
+        annotate_clearance(calib, blobs)
+    best = None
+    for ti, t in enumerate(blobs):
+        if t["isolated"]:
+            continue
+        sh = t["shape"]
+        c = sh["c"]
+        if t["cluster"]:
+            u = sh["u"]
+            half_len = math.sqrt(3.0) * sh["s1"]
+            half_w = math.sqrt(3.0) * sh["s2"]
+            step = max(0.0, half_len - min(half_w, 20.0))
+            contacts = [((c[0] + k * u[0] * step, c[1] + k * u[1] * step), half_w) for k in (1, -1)]
+        else:
+            o = blobs[t["blocked_by"][0]]
+            du = (c[0] - o["mm"][0], c[1] - o["mm"][1])
+            L = math.hypot(*du) or 1.0
+            u = (du[0] / L, du[1] / L)
+            contacts = [(c, t["d_mm"] / 2.0)]
+        for p, r_c in contacts:
+            if sum(1 for q in pushed if math.hypot(p[0] - q[0], p[1] - q[1]) < PUSH_REPEAT_MM) >= 2:
+                continue
+            for sgn in (1, -1):
+                n = (-u[1] * sgn, u[0] * sgn)
+                s = (p[0] - n[0] * (r_c + PUSHER_R_MM + PUSH_GAP_MM), p[1] - n[1] * (r_c + PUSHER_R_MM + PUSH_GAP_MM))
+                # 推头碰到物块后再走 PUSH_MM，物块被推开约 PUSH_MM
+                back = r_c + PUSHER_R_MM - PUSH_MM
+                e = (p[0] - n[0] * back, p[1] - n[1] * back)
+                moved = (p[0] + n[0] * PUSH_MM, p[1] + n[1] * PUSH_MM)
+                if not _in_box(box, s, TRAY_MARGIN_MM) or not _in_box(box, moved, TRAY_MARGIN_MM):
+                    continue
+                # 目标自己按上面的几何已经让开了（圆近似对长条太粗），只查别的块
+                if any(math.hypot(s[0] - o["mm"][0], s[1] - o["mm"][1]) < o["d_mm"] / 2.0 + PUSHER_R_MM + PUSH_GAP_MM
+                       for oi, o in enumerate(blobs) if oi != ti):
+                    continue
+                # 推完那一块周围空出多少（离别的块、离托盘边），越大越好
+                free = min(moved[0] - box[0], box[1] - moved[0], moved[1] - box[2], box[3] - moved[1]) + TRAY_MARGIN_MM
+                for oi, o in enumerate(blobs):
+                    if oi != ti:
+                        free = min(free, math.hypot(moved[0] - o["mm"][0], moved[1] - o["mm"][1]) - o["d_mm"] / 2.0)
+                if free < PUSH_GAP_MM:
+                    continue                    # 推过去会顶到别的块上，没用
+                if best is None or free > best["score"]:
+                    best = {"start": s, "end": e, "contact": p, "n": n, "target": ti, "score": free}
+    return best
+
+
+def push_lift_us(calib):
+    lift = calib.get("lift") or {}
+    if lift.get("ok"):
+        best = lm.us_for_height(lift, PUSH_TIP_MM, int(lift["us_safe_min"]), int(lift["us_safe_max"]))
+        if best is not None:
+            return int(best[0])
+    return calib["lift_pick_us"]
+
+
+def push_plan(calib, push, grip_close, grip_open):
+    """推开的动作：安全高度合拢夹爪 -> 到推头落点 -> 降到低处 -> 分小段推过去 -> 抬起 -> 回停靠点。"""
+    safe = calib["lift_safe_us"]
+    s, e = push["start"], push["end"]
+    dist = math.hypot(e[0] - s[0], e[1] - s[1])
+    k = max(1, int(math.ceil(dist / PUSH_STEP_MM)))
+    steps = [("lift", safe), ("grip", grip_close),
+             ("move", int(round(s[0] * 10)), int(round(s[1] * 10))),
+             ("lift", push_lift_us(calib)), ("wait", 150)]
+    for i in range(1, k + 1):
+        f = i / float(k)
+        steps.append(("move", int(round((s[0] + (e[0] - s[0]) * f) * 10)),
+                      int(round((s[1] + (e[1] - s[1]) * f) * 10))))
+    steps += [("lift", safe), ("grip", grip_open), ("move", calib["park_x10"], calib["park_y10"])]
+    return steps
+
+
+def same_object(before, after):
+    """推之前那片和推之后找到的块形状几乎一样 -> 是一整块（不是几块挨着）。"""
+    r0 = before["shape"]["s1"] / before["shape"]["s2"]
+    r1 = after["shape"]["s1"] / after["shape"]["s2"]
+    return (abs(after["area"] - before["area"]) <= RIGID_TOL * before["area"]
+            and abs(r1 - r0) <= RIGID_TOL * r0)

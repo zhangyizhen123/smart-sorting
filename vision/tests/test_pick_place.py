@@ -179,12 +179,6 @@ class LiftBySizeTest(unittest.TestCase):
                 self.assertGreater(tip, prev)
             prev = tip
 
-    def iso_blob(self, mx, my, d_mm, aspect=1.0):
-        b = self.blob(mx, my, d_mm)
-        side = math.sqrt(b["area"])
-        b["bbox"] = (0, 0, int(side * aspect), int(side))
-        return b
-
     def test_change_fraction(self):
         a = bytes([10, 20, 30] * 100)
         self.assertEqual(self.pl.change_fraction(a, a), 0.0)
@@ -193,32 +187,112 @@ class LiftBySizeTest(unittest.TestCase):
         self.assertAlmostEqual(self.pl.change_fraction(a, bytes(b)), 0.05)
         self.assertEqual(self.pl.change_fraction(a, a[:30]), 1.0)
 
-    def test_choose_pick_prefers_isolated_block(self):
-        touching = [self.iso_blob(60, 20, 40), self.iso_blob(95, 20, 30)]   # 间隙 0：夹爪下不去
-        lone = self.iso_blob(150, 60, 20)
-        blobs = touching + [lone]
-        pick, skipped = self.pl.choose_pick(self.calib, blobs)
-        self.assertIs(pick, lone)
-        self.assertEqual(skipped, 2)
-        self.assertFalse(touching[0]["isolated"] or touching[1]["isolated"])
-        # 大的优先：两个都孤立时挑大的
-        big = self.iso_blob(40, -30, 40)
-        pick, skipped = self.pl.choose_pick(self.calib, [lone, big])
-        self.assertIs(pick, big)
-        self.assertEqual(skipped, 0)
+    def scene(self, shapes, w=160, h=120, scale=4):
+        """在托盘平面（mm）上画物块，拍成小图，检测并换算成天车坐标。
+        shapes: ("ball", x, y, r) 或 ("rect", x0, x1, y0, y1)，都是 mm。"""
+        cm = importlib.import_module("calib_math")
+        m = self.pl.fit_matrix(self.calib)
+        out = bytearray(BG_RGB * (w * h))
+        for yy in range(h):
+            for xx in range(w):
+                x, y = cm.project(m, ((xx + 0.5) * scale, (yy + 0.5) * scale))
+                for sh in shapes:
+                    if (sh[0] == "ball" and (x - sh[1]) ** 2 + (y - sh[2]) ** 2 <= sh[3] ** 2) or \
+                            (sh[0] == "rect" and sh[1] <= x <= sh[2] and sh[3] <= y <= sh[4]):
+                        out[3 * (yy * w + xx):3 * (yy * w + xx) + 3] = bytes((200, 40, 40))
+        blobs = self.pl.detect_blobs(render([], w, h), bytes(out), w, h, scale=scale, min_area=8, split=True)
+        for bl in blobs:
+            bl["m10"] = self.pl.pixel_to_machine10(self.calib, bl["cx"], bl["cy"])
+        return blobs
 
-    def test_choose_pick_skips_stacks_and_missed_positions(self):
-        stack = self.iso_blob(95, 20, 90)                 # 几块连成一片
-        long_ = self.iso_blob(40, -30, 30, aspect=2.5)    # 两块并排粘连成长条
-        lone = self.iso_blob(150, 60, 20)
-        pick, skipped = self.pl.choose_pick(self.calib, [stack, long_, lone])
-        self.assertIs(pick, lone)
+    def near(self, blobs, x, y, tol=4.0):
+        hits = [b for b in blobs if math.hypot(b["m10"][0] / 10.0 - x, b["m10"][1] / 10.0 - y) < tol]
+        self.assertEqual(len(hits), 1, (x, y, [b["m10"] for b in blobs]))
+        return hits[0]
+
+    def with_tray(self):
+        self.calib.update(lift_safe_us=1700, park_x10=0, park_y10=0)
+        self.calib["points"] = [{"machine_x10": x * 10, "machine_y10": y * 10}
+                                for x, y in ((10, -50), (180, -50), (10, 90), (180, 90))]
+
+    def test_touching_balls_are_split(self):
+        blobs = self.scene([("ball", 60, 20, 15), ("ball", 90, 20, 15)])
+        self.assertEqual(len(blobs), 2)
+        self.assertEqual(blobs[0]["group"], blobs[1]["group"])
+        self.near(blobs, 60, 20)
+        self.near(blobs, 90, 20)
+        self.assertEqual(len(self.scene([("ball", 150, 60, 12)])), 1)       # 单个块不会被切开
+        self.assertEqual(len(self.scene([("rect", 120, 150, 40, 70)])), 1)
+
+    def test_fingers_need_room_only_along_their_axis(self):
+        # 两指沿 X 开合：左右挨着的两个球夹不了，上下挨着的两个球可以直接夹
+        blobs = self.scene([("ball", 50, 20, 15), ("ball", 80, 20, 15),
+                            ("ball", 150, -25, 12), ("ball", 150, -1, 12)])
+        self.assertEqual(len(blobs), 4)
+        pick, skipped = self.pl.choose_pick(self.calib, blobs)
         self.assertEqual(skipped, 2)
-        self.assertTrue(stack["cluster"] and long_["cluster"])
-        missed = [(1505, 595)]                            # 刚在这里夹空过
-        pick, skipped = self.pl.choose_pick(self.calib, [lone], missed)
+        self.assertIn(pick, (self.near(blobs, 150, -25), self.near(blobs, 150, -1)))
+        self.assertTrue(self.near(blobs, 50, 20)["blocked_by"])
+        self.assertFalse(self.near(blobs, 50, 20)["cluster"])
+        # 夹爪改成沿 Y 开合就反过来
+        self.calib["finger_axis"] = "y"
+        pick, skipped = self.pl.choose_pick(self.calib, blobs)
+        self.assertIn(pick, (self.near(blobs, 50, 20), self.near(blobs, 80, 20)))
+        # 夹空过的位置这一轮不再夹
+        del self.calib["finger_axis"]
+        lone = self.scene([("ball", 150, 60, 10)])
+        self.assertIsNotNone(self.pl.choose_pick(self.calib, lone)[0])
+        self.assertIsNone(self.pl.choose_pick(self.calib, lone, [(1505, 595)])[0])
+
+    def test_face_to_face_cubes_get_pushed_apart(self):
+        self.with_tray()
+        blobs = self.scene([("rect", 80, 140, 5, 35)])        # 两个 30 mm 方块整面贴着：分不开
+        self.assertEqual(len(blobs), 1)
+        pick, skipped = self.pl.choose_pick(self.calib, blobs)
         self.assertIsNone(pick)
-        self.assertEqual(skipped, 1)
+        self.assertTrue(blobs[0]["cluster"])
+        push = self.pl.plan_push(self.calib, blobs)
+        self.assertIsNotNone(push)
+        self.assertAlmostEqual(abs(push["n"][1]), 1.0, delta=0.1)            # 垂直长条推
+        self.assertLess(min(abs(push["contact"][0] - 95), abs(push["contact"][0] - 125)), 6)   # 推一端那块
+        self.assertGreater(abs(push["start"][1] - 20), 15 + self.pl.PUSHER_R_MM)            # 推头落在空地
+        steps = self.pl.push_plan(self.calib, push, 1300, 1900)
+        self.assertEqual(steps[1], ("grip", 1300))
+        self.assertEqual(steps[-1], ("move", self.calib["park_x10"], self.calib["park_y10"]))
+        moves = [st for st in steps if st[0] == "move"][1:-1]
+        self.assertGreaterEqual(len(moves), 4)                                # 分小段推
+        for st in moves:
+            self.assertTrue(-50 * 10 - 50 <= st[2] <= 90 * 10 + 50)
+        # 同一处推过两次就不再推
+        self.assertIsNone(self.pl.plan_push(self.calib, blobs, [push["contact"]] * 2 + [
+            (push["contact"][0] - 2 * (push["contact"][0] - 110), push["contact"][1])] * 2))
+        # 没有标定点（不知道托盘在哪）就不推
+        del self.calib["points"]
+        self.assertIsNone(self.pl.plan_push(self.calib, blobs))
+
+    def test_push_never_lands_on_other_blocks_or_leaves_tray(self):
+        self.with_tray()
+        # 长条贴着托盘下边（y=-50），旁边上方又有块：只能往空的一边推，或者不推
+        blobs = self.scene([("rect", 80, 140, -48, -18), ("ball", 110, 5, 12)])
+        push = self.pl.plan_push(self.calib, blobs)
+        if push is not None:
+            for o in blobs:
+                d = math.hypot(push["start"][0] - o["mm"][0], push["start"][1] - o["mm"][1])
+                if not o["cluster"]:
+                    self.assertGreaterEqual(d, o["d_mm"] / 2 + self.pl.PUSHER_R_MM)
+            self.assertGreaterEqual(push["start"][1], -50 - self.pl.TRAY_MARGIN_MM)
+
+    def test_rigid_object_after_push_is_picked_as_one(self):
+        blobs = self.scene([("rect", 80, 120, 10, 30)])          # 侧放的长方体 40x20：看起来像两块并排
+        self.assertTrue(self.pl.choose_pick(self.calib, blobs)[0] is None)
+        moved = self.scene([("rect", 82, 122, 30, 50)])          # 推过去整体挪动，形状没变
+        self.pl.annotate_clearance(self.calib, moved)
+        self.assertTrue(self.pl.same_object(blobs[0], moved[0]))
+        pick, _ = self.pl.choose_pick(self.calib, moved, rigid=[moved[0]["mm"]])
+        self.assertIs(pick, moved[0])
+        split = self.scene([("rect", 80, 100, 10, 30), ("rect", 104, 124, 40, 60)])
+        self.pl.annotate_clearance(self.calib, split)
+        self.assertFalse(self.pl.same_object(blobs[0], max(split, key=lambda b: b["area"])))
 
 
 class World:
@@ -234,6 +308,7 @@ class World:
         self.safe = 1600
         self.lim = (0, 1930, -500, 900)
         self.zq = "ZQ,1"          # 新固件已对零；"ZQ,0" 未对零；None = 旧固件（ZQ 回 ERR）
+        self.push_moves = 0
 
     def handle(self, line):
         self.sent.append(line)
@@ -258,13 +333,27 @@ class World:
             x, y = (int(v) for v in line[3:].split(","))
             xlo, xhi, ylo, yhi = self.lim
             if xlo <= x <= xhi and ylo <= y <= yhi:
-                assert self.sv[1] >= self.safe, "XY move while lowered: %s" % line
+                if self.sv[1] < self.safe:      # 只允许合拢夹爪在低处推
+                    assert self.sv[2] <= 1400 and self.held is None, "XY move while lowered: %s" % line
+                    self.push_moves += 1
+                    self.push_to(x / 10.0, y / 10.0)
                 self.x10, self.y10 = x, y
                 r = "DONE"
         elif line.startswith("TS"):
             self.slot = int(line[2:])
             r = "DONE"
         self.rx += (r + "\n").encode()
+
+    def push_to(self, x, y, pusher_r=10.0):
+        """推头（合拢夹爪，半径 10 mm）走到 (x, y)，碰到的块被顶开到刚好贴着推头。"""
+        for b in self.blocks:
+            rb = b["r"] / 2.0                       # 假世界约 2 px/mm
+            dx, dy = b["mx"] - x, b["my"] - y
+            d = math.hypot(dx, dy)
+            if 0 < d < pusher_r + rb:
+                k = (pusher_r + rb) / d
+                b["mx"], b["my"] = x + dx * k, y + dy * k
+                b["px"], b["py"] = mm_to_px(b["mx"], b["my"])
 
     def servo_event(self, ch, us):
         if ch == 3 and us <= 1400 and self.sv[1] < self.safe and self.held is None:
@@ -402,6 +491,21 @@ class AppSmokeTest(unittest.TestCase):
         app.ABORT_POLL = False      # the fake touch script only feeds the main loop
         app.main()
         return app
+
+    def test_auto_pushes_touching_blocks_apart_then_picks_them(self):
+        w = self.world
+        script = [strip(0),
+                  lambda: (self.add_block(80, 20, 24, (210, 40, 40)),     # 两个 24 mm 球左右贴着：
+                           self.add_block(104, 20, 24, (40, 80, 200))),   # 两指沿 X 下不去
+                  strip(3)]                                               # AUTO
+        app = self.run_app(script)
+        log = Path(app.LOG).read_text(encoding="utf-8")
+        self.assertGreater(w.push_moves, 0, log[-2000:])
+        self.assertEqual(w.blocks, [], log[-2000:])
+        self.assertEqual(len(w.dropped), 2)
+        self.assertRegex(log, r"AUTO done: 2 picked, 0 missed, [1-6] pushes")
+        recs = [json.loads(l) for l in Path(app.PICKS_LOG).read_text().splitlines()]
+        self.assertTrue(any("push" in r for r in recs))
 
     def test_tap_pick_then_auto_clears_tray(self):
         w = self.world
