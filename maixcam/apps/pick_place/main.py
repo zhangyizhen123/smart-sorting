@@ -34,6 +34,10 @@ import os
 import traceback
 
 from maix import app, camera, display, image, pinmap, time, touchscreen, uart
+try:
+    from maix import nn
+except ImportError:
+    nn = None
 
 import bin_logic as bl
 import pick_logic as pl
@@ -44,6 +48,9 @@ BAUD = 115200
 CAM_W, CAM_H = 640, 480
 SMALL_W, SMALL_H = 160, 120          # 检测用的小图（每 4x4 像素取 1）
 CALIB_PATH = "/root/sorting/calib/machine_calib.json"
+MODEL_PATH = "/root/models/shape_seg/shape_seg.mud"
+MODEL_CONF = pl.MODEL_CONF_TH
+MODEL_IOU = pl.MODEL_IOU_TH
 OUT_DIR = "/root/sorting/pick"
 BG_PATH = OUT_DIR + "/bg.jpg"
 PICKS_LOG = OUT_DIR + "/picks.jsonl"
@@ -122,7 +129,8 @@ def main():
 
     st = {"hint": "", "blobs": [], "bg": None, "slot": None, "lift": None,
           "busy": False, "last_beat": 0, "lim": None, "ready": False, "auto": False,
-          "result": "", "grip_open": GRIP_OPEN_US, "pushed": [], "rigid": [], "last_push": None}
+          "result": "", "grip_open": GRIP_OPEN_US, "pushed": [], "rigid": [], "last_push": None,
+          "model": None, "labels": [], "book": None}
     B_EXIT = (W - 96, 4, 90, 36)
     STRIP = grid_row(H - 50, 44, 5, W)
     NAMES = ("BG", "SCAN", "PICK1", "AUTO", "SLOT")
@@ -204,13 +212,38 @@ def main():
         except Exception as e:
             log("safe_stop fail", e)
 
+    def detect_model(img, srgb, mask_out):
+        fmt_rgb = getattr(getattr(image, "Format", None), "FMT_RGB888", None)
+        if fmt_rgb is not None and hasattr(img, "format") and img.format() != fmt_rgb:
+            img = img.to_format(fmt_rgb)
+        raw = list(st["model"].detect(img, conf_th=MODEL_CONF, iou_th=MODEL_IOU))
+        dets = []
+        for o in raw:
+            sm = getattr(o, "seg_mask", None)
+            dets.append({
+                "x": o.x, "y": o.y, "w": o.w, "h": o.h,
+                "class_id": o.class_id, "score": o.score,
+                "mask": (bytes(sm.to_bytes()) if sm is not None else None),
+                "mask_w": (sm.width() if sm is not None else 0),
+                "mask_h": (sm.height() if sm is not None else 0),
+            })
+        return pl.blobs_from_detections(
+            dets, st["labels"], srgb, SMALL_W, SMALL_H,
+            scale=CAM_W // SMALL_W, conf_th=MODEL_CONF, iou_th=MODEL_IOU,
+            mask_out=mask_out, shape_alias=bl.SHAPE_ALIAS,
+        )
+
     def scan():
-        if st["bg"] is None:
-            raise LinkError("tap BG first (empty tray)")
         img = fresh_frame(cam)
+        srgb = small_bytes(img)
         mi = {}
-        blobs = pl.detect_blobs(st["bg"], small_bytes(img), SMALL_W, SMALL_H,
-                                scale=CAM_W // SMALL_W, thr=DIFF_THR, min_area=MIN_AREA, split=True, mask_out=mi)
+        if st["model"] is not None:
+            blobs = detect_model(img, srgb, mi)
+        else:
+            if st["bg"] is None:
+                raise LinkError("tap BG first (empty tray)")
+            blobs = pl.detect_blobs(st["bg"], srgb, SMALL_W, SMALL_H,
+                                    scale=CAM_W // SMALL_W, thr=DIFF_THR, min_area=MIN_AREA, split=True, mask_out=mi)
         st["frame"] = img
         st["occ"] = pl.Occupancy(calib, mi)
         for b in blobs:
@@ -300,29 +333,56 @@ def main():
                 log("not settled", frac)
                 return False
 
+    def accept_for_slot(b):
+        if st["slot"] != "auto":
+            return True
+        if not b.get("shape_name") or not b.get("color"):
+            return False
+        return st["book"].lookup(b["shape_name"], b["color"])[0] is not None
+
     def pick_at(px, py, blob=None):
         tgt = pl.pixel_to_machine10(calib, px, py)
         tgt = pl.clamp_to_limits(lim(), tgt[0], tgt[1]) or tgt     # 超出限位 3 mm 内贴着限位抓；再远 run() 会拒绝
         st["last_tgt"] = tgt
+        bin_no, slot_to_use = None, st["slot"]
+        if st["slot"] == "auto":
+            if blob is None or not blob.get("shape_name") or not blob.get("color"):
+                hint("no AI class - skip auto-bin")
+                return None
+            bin_no, why = st["book"].lookup(blob["shape_name"], blob["color"])
+            if bin_no is None:
+                hint("skip %s %s (%s)" % (blob["color"], blob["shape_name"], why))
+                return None
+            slot_to_use = st["book"].slot(bin_no)
         pick_us, lift_info = pl.pick_lift_us(calib, blob)
-        hint("pick (%.1f, %.1f) mm, lift %d us %s" % (tgt[0] / 10.0, tgt[1] / 10.0, pick_us,
-                                                       ("size %d" % lift_info["size_mm"]) if "size_mm" in lift_info else "fixed"))
+        cls_tag = (" %s %s" % (blob["color"], blob["shape_name"])) if (blob and blob.get("shape_name")) else ""
+        bin_tag = (" -> B%d" % bin_no) if bin_no is not None else ""
+        hint("pick (%.1f, %.1f) mm%s%s, lift %d us %s" % (
+            tgt[0] / 10.0, tgt[1] / 10.0, cls_tag, bin_tag, pick_us,
+            ("size %d" % lift_info["size_mm"]) if "size_mm" in lift_info else "fixed"))
         st["busy"] = True
         t0 = now_ms()
         try:
-            run(pl.pick_plan(calib, tgt, st["grip_open"], GRIP_CLOSE_US, slot=st["slot"], pick_us=pick_us))
+            run(pl.pick_plan(calib, tgt, st["grip_open"], GRIP_CLOSE_US, slot=slot_to_use, pick_us=pick_us))
         finally:
             st["busy"] = False
         ok = None
-        if st["bg"] is not None:
+        if st["model"] is not None or st["bg"] is not None:
             wait_settled()                   # 等被碰动的块停稳再回拍确认
             left = scan()
             ok = pl.nearest_blob(left, px, py, VERIFY_PX) is None
             if ok and blob is not None and blob.get("cluster") and st.get("occ") is not None:
                 if math.hypot(px - blob["cx"], py - blob["cy"]) > VERIFY_PX * 0.5:
                     ok = not st["occ"].hit(tgt[0] / 10.0, tgt[1] / 10.0)
+        if bin_no is not None and ok is not False:
+            st["book"].commit(blob["shape_name"], blob["color"])
         rec = {"t_ms": t0, "pixel": [round(px, 1), round(py, 1)], "machine_x10": tgt[0],
-               "machine_y10": tgt[1], "slot": st["slot"], "removed": ok,
+               "machine_y10": tgt[1], "slot": slot_to_use, "bin": bin_no, "removed": ok,
+               "mode": "ai" if st["model"] is not None else "bg",
+               "shape": blob.get("shape_name") if blob else None,
+               "raw_shape": blob.get("raw_shape") if blob else None,
+               "score": round(blob["score"], 3) if (blob and blob.get("score") is not None) else None,
+               "rgb": list(blob["rgb"]) if (blob and blob.get("rgb") is not None) else None,
                "color": blob["color"] if blob else None, "area": blob["area"] if blob else None,
                "pick_us": pick_us, "lift": lift_info,
                "cycle_ms": now_ms() - t0}
@@ -332,7 +392,7 @@ def main():
         except Exception as e:
             log("picks log fail", e)
         st["result"] = {True: "picked OK", False: "MISS - still there", None: "done (no BG check)"}[ok]
-        hint("%s  %.1fs" % (st["result"], rec["cycle_ms"] / 1000.0))
+        hint("%s%s%s  %.1fs" % (st["result"], bin_tag, cls_tag, rec["cycle_ms"] / 1000.0))
         return ok
 
     def zero_state():
@@ -349,10 +409,13 @@ def main():
         if os.path.exists(BG_PATH):
             try:
                 st["bg"] = small_bytes(image.load(BG_PATH))
-                hint("loaded old BG - tap BG again if light changed")
+                if st["model"] is None:
+                    hint("loaded old BG - tap BG again if light changed")
             except Exception as e:
                 log("bg load fail", e)
-        if st["bg"] is None:
+        if st["model"] is not None:
+            hint("AI model ready - tap SCAN / PICK1 / AUTO")
+        elif st["bg"] is None:
             hint("empty the tray, then tap BG")
 
     # ---- 启动
@@ -362,6 +425,14 @@ def main():
         st["grip_open"] = int(calib.get("grip_open_us") or GRIP_OPEN_US)   # 网页标定里调过张开角度就用它
     except Exception as e:
         log("calib load fail", e)
+    st["book"] = bl.BinBook(offset=(calib.get("bin_slot_offset", 0) if calib else 0))
+    if nn is not None and os.path.exists(MODEL_PATH):
+        try:
+            st["model"] = nn.YOLO11(model=MODEL_PATH, dual_buff=False)
+            st["labels"] = list(st["model"].labels)
+            log("model loaded", MODEL_PATH, len(st["labels"]))
+        except Exception as e:
+            log("model load fail", e)
     try:
         for c in ("EN", "MD"):
             link.command(c, timeout_ms=1000)
@@ -410,7 +481,7 @@ def main():
                     st["bg"] = small_bytes(img)
                     st["blobs"] = []
                     st["pushed"], st["rigid"], st["last_push"] = [], [], None
-                    hint("background saved - put blocks, tap SCAN")
+                    hint("BG saved (AI mode active)" if st["model"] is not None else "background saved - put blocks, tap SCAN")
                 elif name == "SCAN":
                     hint("%d objects" % len(scan()))
                 elif name == "PICK1":
@@ -418,7 +489,7 @@ def main():
                         hint("tray still moving - wait, then PICK1 again")
                     else:
                         blobs = scan()
-                        b, skipped = pl.choose_pick(calib, blobs, (), st["rigid"], lim())
+                        b, skipped = pl.choose_pick(calib, blobs, (), st["rigid"], lim(), accept=accept_for_slot)
                         if b is not None:
                             pick_at(b["cx"], b["cy"], b)
                         elif not blobs:
@@ -426,7 +497,9 @@ def main():
                         elif do_push(blobs):
                             hint("pushed blocks apart - tap PICK1 again")
                         else:
-                            fb, fpx, fpy, why_fb = pl.choose_fallback_pick(calib, blobs, (), st["rigid"], lim())
+                            fb, fpx, fpy, why_fb = pl.choose_fallback_pick(
+                                calib, blobs, (), st["rigid"], lim(), accept=accept_for_slot
+                            )
                             if fb is not None:
                                 log("fallback pick", why_fb, round(fpx, 1), round(fpy, 1))
                                 pick_at(fpx, fpy, fb)
@@ -447,14 +520,16 @@ def main():
                         blobs = scan()
                         if not blobs:
                             break
-                        b, skipped = pl.choose_pick(calib, blobs, missed, st["rigid"], lim())
+                        b, skipped = pl.choose_pick(calib, blobs, missed, st["rigid"], lim(), accept=accept_for_slot)
                         if b is not None:
                             px, py = b["cx"], b["cy"]
                         elif n_push < pl.PUSH_MAX and do_push(blobs):
                             n_push += 1
                             continue
                         else:
-                            fb, fpx, fpy, why_fb = pl.choose_fallback_pick(calib, blobs, missed, st["rigid"], lim())
+                            fb, fpx, fpy, why_fb = pl.choose_fallback_pick(
+                                calib, blobs, missed, st["rigid"], lim(), accept=accept_for_slot
+                            )
                             if fb is None:
                                 why = "%d left: unreachable, skipped" % skipped
                                 dump_stuck(blobs, "auto")
@@ -470,7 +545,17 @@ def main():
                             n_ok += 1
                     hint("AUTO done: %d picked, %d missed, %d pushes %s" % (n_ok, n_miss, n_push, why))
                 elif name == "SLOT":
-                    st["slot"] = 0 if st["slot"] is None else (None if st["slot"] >= 5 else st["slot"] + 1)
+                    if st["slot"] is None:
+                        st["slot"] = 0
+                    elif st["slot"] == "auto":
+                        st["slot"] = None
+                    elif st["slot"] >= 5:
+                        st["slot"] = "auto" if st["model"] is not None else None
+                        if st["slot"] == "auto":
+                            st["book"].reset()
+                            hint("auto-bin mode (6 bins, reset)")
+                    else:
+                        st["slot"] += 1
                 elif y < STRIP[0][1]:
                     px, py = x * CAM_W / W, y * CAM_H / H
                     b = pl.nearest_blob(st["blobs"], px, py, TAP_SNAP_PX)
@@ -514,15 +599,36 @@ def draw(W, H, st, frame, B_EXIT, STRIP, NAMES):
                                        image.COLOR_RED, image.COLOR_YELLOW)
     canvas = frame.resize(W, H) if (W, H) != (CAM_W, CAM_H) else frame
     sx, sy = W / CAM_W, H / CAM_H
+    book = st.get("book")
     for i, b in enumerate(st["blobs"]):
         bx, by, bw, bh = b["bbox"]
-        # 绿 = 可以直接抓；黄 = 两指方向有别的块；红 = 几块连成一片没分开（AUTO 会先推开）
+        # 绿 = 可以直接抓；黄 = 两指方向有别的块；红 = 几块连成一片没分开；灰 = 自动分盒跳过
         col = green if b.get("isolated", True) else (red if b.get("cluster") else yellow)
+        if b.get("from_model"):
+            sname = b.get("shape_name") or "?"
+            txt = "%d %s %s %d%%" % (
+                i + 1, b["color"], pl.SHAPE_SHORT.get(sname, sname), int(round(b.get("score", 0) * 100))
+            )
+            if st["slot"] == "auto" and book is not None:
+                key = bl.class_key(sname, b["color"])
+                bno = book.bins.get(key)
+                if bno is not None:
+                    if book.counts.get(bno, 0) >= book.capacity:
+                        txt += " B%d FULL" % bno
+                        col = gray
+                    else:
+                        txt += " B%d" % bno
+                elif len(book.bins) >= bl.N_BINS:
+                    txt += " SKIP"
+                    col = gray
+        else:
+            txt = "%d %s" % (i + 1, b["color"])
         canvas.draw_rect(int(bx * sx), int(by * sy), int(bw * sx), int(bh * sy), col, 1)
         canvas.draw_cross(int(b["cx"] * sx), int(b["cy"] * sy), col, 8, 2)
-        canvas.draw_string(int(bx * sx), max(0, int(by * sy) - 14), "%d %s" % (i + 1, b["color"]), col, 1)
-    slot = "-" if st["slot"] is None else str(st["slot"])
-    canvas.draw_string(6, 6, "PICK&PLACE  slot %s  bg %s" % (slot, "OK" if st["bg"] else "-"), white, 1)
+        canvas.draw_string(int(bx * sx), max(0, int(by * sy) - 14), txt, col, 1)
+    slot = "-" if st["slot"] is None else ("A" if st["slot"] == "auto" else str(st["slot"]))
+    mode = "AI" if st.get("model") is not None else ("BG OK" if st["bg"] else "BG -")
+    canvas.draw_string(6, 6, "PICK&PLACE %s  slot %s" % (mode, slot), white, 1)
     canvas.draw_string(6, 24, st["hint"][:60], yellow, 1)
     if st["lim"]:
         canvas.draw_string(6, 42, "SL %d..%d / %d..%d mm" % tuple(v // 10 for v in st["lim"]), gray, 1)
