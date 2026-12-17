@@ -8,6 +8,7 @@ photo 需要 rgb(x0, y0, w, h) -> bytes（RGB888，行优先）和 rgb_small(sw,
 DIFF_THR = 40          # 任一通道差 > 40 算变化
 SCALE = 4
 MIN_AREA_SMALL = 40    # 缩小图上至少这么多像素（40 mm 物块约 200~400）
+MIN_AREA_FULL = MIN_AREA_SMALL * SCALE * SCALE   # 原图对应阈值（640 像素）
 PAD = 6
 
 
@@ -21,7 +22,7 @@ def _mask(a, b, n):
     return out
 
 
-def _largest(mask, w, h):
+def _largest(mask, w, h, min_area=MIN_AREA_SMALL):
     """最大连通块；碰到画面边缘的块（如背景照里停靠点夹爪夹着的块露出一角）只在没有别的块时才用。"""
     seen = bytearray(len(mask))
     best = None
@@ -47,7 +48,7 @@ def _largest(mask, w, h):
                 best_edge = comp
         elif best is None or len(comp) > len(best):
             best = comp
-    if best is None or (best_edge is not None and len(best) < MIN_AREA_SMALL and len(best_edge) > len(best)):
+    if best is None or (best_edge is not None and len(best) < min_area and len(best_edge) > len(best)):
         return best_edge
     return best
 
@@ -65,8 +66,8 @@ def find_block(bg, photo, cam_w=640, cam_h=480):
     x1 = min(cam_w, (max(xs) + 1 + PAD) * SCALE)
     y1 = min(cam_h, (max(ys) + 1 + PAD) * SCALE)
     w, h = x1 - x0, y1 - y0
-    comp = _largest(_mask(bg.rgb(x0, y0, w, h), photo.rgb(x0, y0, w, h), w * h), w, h)
-    if comp is None:
+    comp = _largest(_mask(bg.rgb(x0, y0, w, h), photo.rgb(x0, y0, w, h), w * h), w, h, min_area=MIN_AREA_FULL)
+    if comp is None or len(comp) < MIN_AREA_FULL:
         return None
     n = len(comp)
     cx = sum(i % w for i in comp) / float(n) + x0

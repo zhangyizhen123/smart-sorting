@@ -160,7 +160,7 @@ class Stm32Link:
         self.command("SQ", prefix="SV,", timeout_ms=timeout_ms)
         return self.sv
 
-    def move_abs(self, x10, y10, timeout_ms=8000):
+    def move_abs(self, x10, y10, timeout_ms=12000):
         """Absolute gantry move in 0.1 mm (firmware GX); waits for DONE."""
         self.command("GX,%d,%d" % (int(round(x10)), int(round(y10))),
                      expect=("DONE",), timeout_ms=timeout_ms)

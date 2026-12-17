@@ -17,12 +17,15 @@ import block_detect as bd
 import calib_math as cm
 from stm32_link import LinkError
 
-LIFT_MIN_US = 1100           # 12-05 用户实测 1300 还没降到底，下限改 1100；LIFT CAL 拟合 ok 后改用拟合范围
+LIFT_MIN_US = 1100           # 默认预设下限；可在网页「升降范围」修改，LIFT CAL 拟合 ok 后改用拟合范围
 LIFT_MAX_US = 1700
-SLEW_US_PER_MS = 2           # 固件 SV_SLEW：每毫秒最多变 2 us
+LIFT_ABS_MIN_US = 500        # STM32 固件硬限位 500~2500 us
+LIFT_ABS_MAX_US = 2500
+SLEW_US_PER_MS = 2           # 固件下落/夹爪斜坡：每毫秒变 2 us
+LIFT_UP_SLEW_US_PER_MS = 1.5 # 固件抬升斜坡：平均每毫秒变 1.5 us（防掉压）
 GRIP_OPEN_US = 1900
 GRIP_CLOSE_US = 1300
-GRIP_OPEN_MIN_US = 1500      # 网页里调「张开」脉宽的范围（12-06 用户要调最大张开角度）
+GRIP_OPEN_MIN_US = 500       # 网页里调「张开」脉宽的范围（与固件 500~2500 一致）
 GRIP_OPEN_MAX_US = 2500
 REC_LIFT_SLACK_US = 30
 NEAR_XY_10 = 100
@@ -37,7 +40,7 @@ FREE_LIMIT_10 = 3000                         # 固件关掉软限位后的范围
 MIN_LIMIT_SPAN_10 = 200
 BC_GRID = 4                  # 放块标定 4x4 = 16 点
 BC_MIN_SPAN_10 = 300         # 两个角至少相距 30 mm
-BC_SETTLE_MS = 500           # 放下/夹起后等块和夹爪稳定
+BC_SETTLE_MS = 650           # 放下/夹起后等块、舵机和供电稳定
 BC_MIN_GOOD = 8
 BC_MAX_FIX_10 = 120          # 夹回时按看到的块位置修正，超过 12 mm 就暂停让人把块放回夹爪
 PAUSE = "!"                  # _bc_run yield 这个前缀 = 需要人处理，自动暂停
@@ -89,12 +92,11 @@ class Ops:
         self.sleep_ms = sleep_ms or (lambda ms: None)
         self.cam_w, self.cam_h = cam_w, cam_h
         self.d = self.load()
-        lf = self.d.get("lift") or {}
-        lo, hi = (lf["us_safe_min"], lf["us_safe_max"]) if lf.get("ok") else (LIFT_MIN_US, LIFT_MAX_US)
+        lo, hi = self.lift_bounds()
         self.st = {"lift": None, "grip": None, "lim": True, "lift_lo": lo, "lift_hi": hi,
                    "pending": None, "photo": None, "photo_seq": 0, "tap": None, "refined": None,
                    "hint": "", "test": None, "zeroed_here": False}
-        self.bc = {"state": "idle", "i": 0, "n": 0, "corners": [None, None], "results": [], "msg": "",
+        self.bc = {"state": "idle", "size": 40, "i": 0, "n": 0, "corners": [None, None], "results": [], "msg": "",
                    "pause_req": False}
         self.bc_gen = None
 
@@ -144,11 +146,28 @@ class Ops:
             self.hint("STM32 没有应答，检查串口：%s" % e)
         self.bc_load()
 
-    def set_lift(self, us):
-        us = max(self.st["lift_lo"], min(self.st["lift_hi"], int(us)))
+    def lift_bounds(self):
+        lf = self.d.get("lift") or {}
+        if lf.get("ok"):
+            return int(lf["us_safe_min"]), int(lf["us_safe_max"])
+        ul = self.d.get("user_lift_limits")
+        if isinstance(ul, (list, tuple)) and len(ul) == 2:
+            lo, hi = int(ul[0]), int(ul[1])
+            if LIFT_ABS_MIN_US <= lo <= hi - MIN_LIFT_GAP_US and hi <= LIFT_ABS_MAX_US:
+                return lo, hi
+        return LIFT_MIN_US, LIFT_MAX_US
+
+    def set_lift(self, us, clamp_bounds=False):
+        lf = self.d.get("lift") or {}
+        if clamp_bounds or lf.get("ok"):
+            lo, hi = self.st["lift_lo"], self.st["lift_hi"]
+        else:
+            lo, hi = LIFT_ABS_MIN_US, LIFT_ABS_MAX_US
+        us = max(lo, min(hi, int(us)))
         cur = self.st["lift"] if self.st["lift"] is not None else self.st["lift_hi"]
+        slew = LIFT_UP_SLEW_US_PER_MS if us > cur else SLEW_US_PER_MS
         self.link.servo(2, us)
-        self.sleep_ms(int(abs(us - cur) / SLEW_US_PER_MS) + 150)   # 等舵机按斜坡走到位
+        self.sleep_ms(int(abs(us - cur) / slew) + 150)   # 等舵机按斜坡走到位
         self.st["lift"] = us
 
     # ------------------------------------------------------------ XY 限位（12-05 用户要求可在网页上自己设）
@@ -219,6 +238,60 @@ class Ops:
         return p
 
     # ------------------------------------------------------------ 操作
+    def turntable_slot(self):
+        # Parse this reply: query_pos() may still hold a previous valid position.
+        reply = self.link.command("PS", prefix="POS,", timeout_ms=1000)
+        fields = reply.split(",")
+        try:
+            _, _, slot = map(int, fields[1:])
+        except ValueError:
+            raise OpError("STM32 位置回报无效")
+        if not 0 <= slot < 6:
+            raise OpError("STM32 回报的转台格位无效")
+        return slot
+
+    def op_turn(self, from_slot, degrees=None, target_slot=None):
+        if type(from_slot) is not int or not 0 <= from_slot < 6:
+            raise OpError("等待 STM32 回报当前格位")
+        if (degrees is None) == (target_slot is None):
+            raise OpError("请选择角度或目标格位")
+        if degrees is not None and (type(degrees) is not int or abs(degrees) not in (60, 120, 300)):
+            raise OpError("转角应为正负 60°、120° 或 300°")
+        if target_slot is not None and (type(target_slot) is not int or not 0 <= target_slot < 6):
+            raise OpError("目标格位应为 0–5")
+        if self.link.stopped:
+            raise OpError("急停中，转台无法转动")
+        current = self.turntable_slot()
+        if current != from_slot:
+            raise OpError("格位已变化，请核对当前格位后再操作")
+
+        if target_slot is not None:
+            if current == target_slot:
+                self.hint("转台已在格位 %d" % current)
+                return
+            self.turn_and_check("TS%d" % target_slot, target_slot)
+            self.hint("转台就近到格，STM32 回报格位 %d → %d" % (from_slot, target_slot))
+            return
+
+        # Keep each signed move below half a revolution on shortest-path firmware.
+        remaining = abs(degrees) // 60
+        direction = 1 if degrees > 0 else -1
+        while remaining:
+            count = min(remaining, 2)
+            delta = direction * count
+            expected = (current + delta) % 6
+            self.turn_and_check("RT%+d" % delta, expected)
+            current = expected
+            remaining -= count
+        self.hint("转台%s %d°，STM32 回报格位 %d → %d" %
+                  ("正转" if degrees > 0 else "反转", abs(degrees), from_slot, current))
+
+    def turn_and_check(self, command, expected):
+        self.link.command(command, expect=("DONE",), timeout_ms=10000)
+        actual = self.turntable_slot()
+        if actual != expected:
+            raise OpError("转台目标格位 %d，STM32 回报 %d，本次操作已停止" % (expected, actual))
+
     def op_jog(self, axis, d10):
         if axis not in ("X", "Y"):
             raise OpError("axis 只能是 X 或 Y")
@@ -243,9 +316,9 @@ class Ops:
 
     def op_lift(self, to=None, delta=None):
         if to == "top":
-            self.set_lift(self.st["lift_hi"])
+            self.set_lift(self.st["lift_hi"], clamp_bounds=True)
         elif to == "bottom":
-            self.set_lift(self.st["lift_lo"])
+            self.set_lift(self.st["lift_lo"], clamp_bounds=True)
         elif delta is not None:
             delta = int(delta)
             if not 0 < abs(delta) <= LIFT_NUDGE_MAX:
@@ -255,16 +328,88 @@ class Ops:
             self.set_lift(self.st["lift"] + delta)
         else:
             raise OpError("lift 需要 to=top/bottom 或 delta")
-        self.hint("升降 %d us（范围 %d~%d）" % (self.st["lift"], self.st["lift_lo"], self.st["lift_hi"]))
+        cur, lo, hi = self.st["lift"], self.st["lift_lo"], self.st["lift_hi"]
+        if lo <= cur <= hi:
+            self.hint("升降 %d us（预设范围 %d~%d）" % (cur, lo, hi))
+        else:
+            self.hint("升降 %d us（超出预设 %d~%d；听到舵机吱吱响/卡住请往回调，合适后点「设为最高/最低」）" % (cur, lo, hi))
 
-    def grip_open_us(self):
-        """「张开」用的脉宽：网页里保存过就用保存的（machine_calib.json 的 grip_open_us），点哪抓哪也读它。"""
-        return int(self.d.get("grip_open_us") or GRIP_OPEN_US)
+    def op_lift_limit(self, which=None, values=None, reset=False):
+        if (self.d.get("lift") or {}).get("ok"):
+            raise OpError("当前使用 LIFT CAL 拟合范围，不可手动覆盖")
+        if reset:
+            self.d.pop("user_lift_limits", None)
+            lo, hi = self.lift_bounds()
+            self.st["lift_lo"], self.st["lift_hi"] = lo, hi
+            self.save()
+            self.hint("升降范围已恢复默认：%d~%d us" % (lo, hi))
+            return
+        lo, hi = self.st["lift_lo"], self.st["lift_hi"]
+        if which in ("min", "max"):
+            if self.st["lift"] is None:
+                raise OpError("升降位置未知")
+            v = int(self.st["lift"])
+            if which == "min":
+                lo = v
+            else:
+                hi = v
+        elif values is not None:
+            try:
+                lo, hi = (int(float(v)) for v in values)
+            except (TypeError, ValueError):
+                raise OpError("请输入两个整数脉宽（500~2500 us）")
+        else:
+            raise OpError("lift_limit 需要 which、values 或 reset")
+        if lo < LIFT_ABS_MIN_US or hi > LIFT_ABS_MAX_US or hi - lo < MIN_LIFT_GAP_US:
+            raise OpError("升降范围需在 %d~%d us 之间，且上限比下限至少大 %d us"
+                          % (LIFT_ABS_MIN_US, LIFT_ABS_MAX_US, MIN_LIFT_GAP_US))
+        self.d["user_lift_limits"] = [lo, hi]
+        self.st["lift_lo"], self.st["lift_hi"] = lo, hi
+        self.save()
+        self.hint("升降范围 = %d~%d us" % (lo, hi))
 
-    def op_grip(self, open):
-        us = self.grip_open_us() if open else GRIP_CLOSE_US
+    SIZE_CLASSES_2 = (20, 40)
+    DEFAULT_SIZE_SPLIT_MM = 35.0
+
+    def size_split_mm(self):
+        return float(self.d.get("size_split_mm") or self.DEFAULT_SIZE_SPLIT_MM)
+
+    def grip_by_size(self):
+        by = self.d.get("grip_by_size") or {}
+        open40 = int((by.get("40") or {}).get("open") or self.d.get("grip_open_us") or GRIP_OPEN_US)
+        close40 = int((by.get("40") or {}).get("close") or self.d.get("grip_close_us") or GRIP_CLOSE_US)
+        pick40 = (by.get("40") or {}).get("pick")
+        if pick40 is None:
+            pick40 = self.d.get("lift_pick_us")
+        open20 = int((by.get("20") or {}).get("open") or open40)
+        close20 = int((by.get("20") or {}).get("close") or close40)
+        pick20 = (by.get("20") or {}).get("pick")
+        if pick20 is None:
+            pick20 = pick40
+        return {
+            "40": {"open": open40, "close": close40, "pick": None if pick40 is None else int(pick40)},
+            "20": {"open": open20, "close": close20, "pick": None if pick20 is None else int(pick20)},
+        }
+
+    def grip_open_us(self, size=None):
+        """「张开」用的脉宽：网页里保存过就用保存的（支持 40/20 mm 分档），点哪抓哪也读它。"""
+        sz = "20" if str(size) == "20" else "40"
+        return self.grip_by_size()[sz]["open"]
+
+    def grip_close_us(self, size=None):
+        sz = "20" if str(size) == "20" else "40"
+        return self.grip_by_size()[sz]["close"]
+
+    def grip_pick_us(self, size=None):
+        sz = "20" if str(size) == "20" else "40"
+        return self.grip_by_size()[sz]["pick"]
+
+    def op_grip(self, open, size=None):
+        us = self.grip_open_us(size) if open else self.grip_close_us(size)
         self.link.servo(3, us)
         self.st["grip"] = us
+        tag = "" if size is None else (" %smm" % size)
+        self.hint("夹爪%s%s：%d us" % (tag, "张开" if open else "闭合", us))
 
     def op_grip_adj(self, delta):
         delta = int(delta)
@@ -274,16 +419,63 @@ class Ops:
         us = max(GRIP_OPEN_MIN_US, min(GRIP_OPEN_MAX_US, cur + delta))
         self.link.servo(3, us)
         self.st["grip"] = us
-        self.hint("夹爪 %d us（范围 %d~%d）。张得合适就按「保存为张开」；听到舵机吱吱响、卡住就往回调"
+        self.hint("夹爪 %d us（范围 %d~%d）；调好后点 40mm 或 20mm 的「设为张开 / 设为闭合」"
                   % (us, GRIP_OPEN_MIN_US, GRIP_OPEN_MAX_US))
 
     def op_grip_save(self):
+        return self.op_grip_save_slot(size=40, kind="open")
+
+    def op_grip_save_slot(self, size=40, kind="open"):
+        try:
+            size = int(size)
+        except (TypeError, ValueError):
+            raise OpError("size 只能是 40 或 20")
+        if size not in self.SIZE_CLASSES_2:
+            raise OpError("size 只能是 40 或 20")
+        if kind not in ("open", "close", "pick"):
+            raise OpError("kind 只能是 open、close 或 pick")
+        if kind == "pick":
+            us = self.st["lift"]
+            if us is None:
+                raise OpError("升降位置未知")
+            safe = self.d.get("lift_safe_us")
+            if safe is not None and us > safe - MIN_LIFT_GAP_US:
+                raise OpError("抓取高度必须比安全高度（%d us）至少低 %d us" % (safe, MIN_LIFT_GAP_US))
+            self.d.setdefault("grip_by_size", {}).setdefault(str(size), {})["pick"] = int(us)
+            if size == 40:
+                self.d["lift_pick_us"] = int(us)
+                if not (self.d.get("lift") or {}).get("ok") and us < self.st["lift_lo"]:
+                    self.st["lift_lo"] = us
+                    self.d["user_lift_limits"] = [us, self.st["lift_hi"]]
+            self.save()
+            self.hint("%dmm 抓取高度 = %d us（点哪抓哪重开后生效）" % (size, us))
+            return
         us = self.st["grip"]
-        if us is None or us < GRIP_OPEN_MIN_US:
-            raise OpError("先按「张开」或 +/− 把夹爪调到想要的张开位置")
-        self.d["grip_open_us"] = int(us)
+        if us is None or us < GRIP_OPEN_MIN_US or us > GRIP_OPEN_MAX_US:
+            raise OpError("先用「张开 / 闭合 / +/−」把夹爪调到目标位置")
+        self.d.setdefault("grip_by_size", {}).setdefault(str(size), {})[kind] = int(us)
+        if size == 40 and kind == "open":
+            self.d["grip_open_us"] = int(us)
+        elif size == 40 and kind == "close":
+            self.d["grip_close_us"] = int(us)
         self.save()
-        self.hint("张开脉宽 = %d us（点哪抓哪重新打开后生效）" % us)
+        self.hint("%dmm %s = %d us（点哪抓哪重开后生效）" % (size, "张开" if kind == "open" else "闭合", us))
+
+    def op_size_split(self, value=None, reset=False):
+        if reset:
+            self.d.pop("size_split_mm", None)
+            self.save()
+            self.hint("40/20 分界已恢复默认 %.1f mm" % self.DEFAULT_SIZE_SPLIT_MM)
+            return
+        try:
+            v = round(float(value), 1)
+        except (TypeError, ValueError):
+            raise OpError("请输入数字分界（mm）")
+        if not 15.0 <= v <= 70.0:
+            raise OpError("分界需在 15~70 mm 之间")
+        self.d["size_split_mm"] = v
+        self.save()
+        self.hint("40/20 视觉分界 = %.1f mm（≥ %.1f 按 40mm，< %.1f 按 20mm）" % (v, v, v))
 
     def op_lim(self, on):
         self.link.command("LM1" if on else "LM0", timeout_ms=1000)
@@ -320,6 +512,9 @@ class Ops:
         if pick is not None and us < pick + MIN_LIFT_GAP_US:
             raise OpError("安全高度必须比抓取高度（%d us）至少高 %d us" % (pick, MIN_LIFT_GAP_US))
         self.d["lift_safe_us"] = us
+        if not (self.d.get("lift") or {}).get("ok") and us > self.st["lift_hi"]:
+            self.st["lift_hi"] = us
+            self.d["user_lift_limits"] = [self.st["lift_lo"], us]
         self.save()
         self.hint("安全高度 = %d us" % us)
 
@@ -331,6 +526,9 @@ class Ops:
         if safe is not None and us > safe - MIN_LIFT_GAP_US:
             raise OpError("抓取高度必须比安全高度（%d us）至少低 %d us" % (safe, MIN_LIFT_GAP_US))
         self.d["lift_pick_us"] = us
+        if not (self.d.get("lift") or {}).get("ok") and us < self.st["lift_lo"]:
+            self.st["lift_lo"] = us
+            self.d["user_lift_limits"] = [us, self.st["lift_hi"]]
         self.save()
         self.hint("抓取高度 = %d us" % us)
 
@@ -415,18 +613,23 @@ class Ops:
         self.save()
         self.hint("已删除 %d 号点" % p["id"])
 
-    def op_test(self, x, y):
-        fit = self.d.get("fit") or {}
+    def op_test(self, x, y, size=40):
+        sz = 20 if str(size) == "20" else 40
+        fit = self.d.get("fit_20" if sz == 20 else "fit") or {}
         if "matrix" not in fit:
+            if sz == 20:
+                raise OpError("还没有 20mm 标定数据：先切到 20mm 完成放块标定")
             raise OpError("至少 %d 个点才能测试" % cm.MIN_POINTS)
-        if self.d["lift_pick_us"] is None:
+        pick_us = self.grip_pick_us(sz) or self.d["lift_pick_us"]
+        if pick_us is None:
             raise OpError("先记录抓取高度（PICK）")
         mx, my = cm.project(fit["matrix"], (float(x), float(y)))
         tgt = (int(round(mx * 10)), int(round(my * 10)))
         self.go_safe_then(tgt[0], tgt[1])
-        self.set_lift(self.d["lift_pick_us"])
-        self.st["test"] = {"px": [float(x), float(y)], "x10": tgt[0], "y10": tgt[1]}
-        self.hint("已到 (%.1f, %.1f) mm 并降到抓取高度，看指尖是否对准" % (tgt[0] / 10.0, tgt[1] / 10.0))
+        self.set_lift(pick_us)
+        self.st["test"] = {"px": [float(x), float(y)], "x10": tgt[0], "y10": tgt[1], "size": sz}
+        self.hint("已按 %dmm 标定到 (%.1f, %.1f) mm 并降到抓取高度 (%d us)，看指尖是否对准"
+                  % (sz, tgt[0] / 10.0, tgt[1] / 10.0, pick_us))
 
     def op_park_now(self):
         if self.d["park_x10"] is None:
@@ -489,6 +692,7 @@ class Ops:
             raise OpError("idx 只能是 0 或 1")
         p = self.pos()
         self.bc["corners"][idx] = [p[0], p[1]]
+        self.bc_save()
         self.hint("放块区域角 %d = (%.1f, %.1f) mm" % (idx + 1, p[0] / 10.0, p[1] / 10.0))
 
     def bc_grid(self):
@@ -510,26 +714,66 @@ class Ops:
         return corners + [p for p in pts if p not in corners]
 
     # ---- 人在照片上标点：自动找块只做预填，可以回看、改点，再重新拟合
+    def _bc_size(self, size=None):
+        return 20 if str(self.bc.get("size", 40) if size is None else size) == "20" else 40
+
+    def _bc_prefix(self, size=None):
+        return "bc20" if self._bc_size(size) == 20 else "bc"
+
+    def _bc_session_path(self, size=None):
+        return self.out_dir + ("/bc_session_20.json" if self._bc_size(size) == 20 else "/bc_session.json")
+
+    def op_bc_size(self, size=40):
+        if self.bc["state"] in ("running", "paused"):
+            raise OpError("放块标定进行中：先停止再切换尺寸")
+        sz = self._bc_size(size)
+        prev_corners = [list(c) if c is not None else None for c in self.bc["corners"]]
+        self.bc["size"] = sz
+        self.bc.update({"state": "idle", "i": 0, "n": 0, "results": [], "msg": "", "pause_req": False})
+        self.bc_load(sz, fallback_corners=prev_corners)
+        self.hint("已切换到 %dmm 放块标定（沿用角点，拿 %dmm 方块按 %dmm「闭合」后点「开始」）" % (sz, sz, sz))
+
     def bc_save(self):
         try:
             os.makedirs(self.out_dir, exist_ok=True)
-            tmp = self.out_dir + "/bc_session.json.tmp"
+            path = self._bc_session_path()
+            tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"corners": self.bc["corners"], "results": self.bc["results"]}, f, ensure_ascii=False)
-            os.replace(tmp, self.out_dir + "/bc_session.json")
+                json.dump({"size": self._bc_size(), "corners": self.bc["corners"], "results": self.bc["results"]},
+                          f, ensure_ascii=False)
+            os.replace(tmp, path)
         except Exception as e:
             self.log("bc save fail", e)
 
-    def bc_load(self):
+    def bc_load(self, size=None, fallback_corners=None):
+        sz = self._bc_size(size)
+        self.bc["size"] = sz
+        j = None
         try:
-            with open(self.out_dir + "/bc_session.json", encoding="utf-8") as f:
+            with open(self._bc_session_path(sz), encoding="utf-8") as f:
                 j = json.load(f)
         except Exception:
-            return
-        res = j.get("results") or []
+            j = None
+        corners = j.get("corners") if j else None
+        if (isinstance(corners, list) and len(corners) == 2
+                and all(c is None or (isinstance(c, list) and len(c) == 2) for c in corners)):
+            self.bc["corners"] = [list(c) if c is not None else None for c in corners]
+        elif sz == 20 and fallback_corners:
+            self.bc["corners"] = [list(c) if c is not None else None for c in fallback_corners]
+        elif sz == 20:
+            try:
+                with open(self._bc_session_path(40), encoding="utf-8") as f40:
+                    c40 = json.load(f40).get("corners")
+                if isinstance(c40, list) and len(c40) == 2:
+                    self.bc["corners"] = [list(c) if c is not None else None for c in c40]
+            except Exception:
+                pass
+        res = (j.get("results") or []) if j else []
         if res:
             self.bc.update({"results": res, "state": "loaded", "i": len(res), "n": len(res),
-                            "msg": "上次放块标定的 %d 张照片：可以回看改点、重新拟合" % len(res)})
+                            "msg": "上次 %dmm 放块标定的 %d 张照片：可以回看改点、重新拟合" % (sz, len(res))})
+        else:
+            self.bc.update({"results": [], "state": "idle", "i": 0, "n": 0, "msg": ""})
 
     def _bc_point(self, id):
         for r in self.bc["results"]:
@@ -567,24 +811,31 @@ class Ops:
         self._bc_fit()
         self.bc_save()
 
-    def op_bc_start(self):
+    def op_bc_start(self, size=None):
         if self.bc["state"] in ("running", "paused"):
             raise OpError("放块标定已经在进行")
+        if size is not None:
+            self.op_bc_size(size)
+        sz = self._bc_size()
         d = self.d
-        for k, name in (("park_x10", "停靠点"), ("lift_safe_us", "安全高度"), ("lift_pick_us", "抓取高度（夹 40 mm 块的高度）")):
-            if d[k] is None:
-                raise OpError("先记录%s" % name)
-        if d["lift_safe_us"] < d["lift_pick_us"] + MIN_LIFT_GAP_US:
-            raise OpError("安全高度必须比抓取高度至少高 %d us" % MIN_LIFT_GAP_US)
+        if d["park_x10"] is None:
+            raise OpError("先记录停靠点")
+        if d["lift_safe_us"] is None:
+            raise OpError("先记录安全高度")
+        pick = self.grip_pick_us(sz)
+        if pick is None:
+            raise OpError("先记录抓取高度（%dmm）" % sz)
+        if d["lift_safe_us"] < pick + MIN_LIFT_GAP_US:
+            raise OpError("安全高度必须比 %dmm 抓取高度至少高 %d us" % (sz, MIN_LIFT_GAP_US))
         grid = self.bc_grid()
-        if self.st["grip"] != GRIP_CLOSE_US:
-            raise OpError("先把 40 mm 正方体放进夹爪正中，按「闭合」夹住")
+        if self.st["grip"] != self.grip_close_us(sz):
+            raise OpError("先把 %d mm 正方体放进夹爪正中，按 %dmm「闭合」夹住" % (sz, sz))
         self.check_route(list(grid) + [(d["park_x10"], d["park_y10"])])
         if not self.st["lim"]:
             self.op_lim(True)            # 放块标定全程开软限位
         self.bc.update({"state": "running", "i": 0, "n": len(grid), "results": [], "msg": "开始", "pause_req": False})
-        self.bc_gen = self._bc_run(grid)
-        self.hint("放块标定开始：共 %d 点" % len(grid))
+        self.bc_gen = self._bc_run(grid, sz)
+        self.hint("%dmm 放块标定开始：共 %d 点" % (sz, len(grid)))
 
     def op_bc_dry(self):
         """试走：安全高度下依次走放块区域 4 个角再回停靠点，不放块，让人先看会不会碰框架。"""
@@ -655,9 +906,11 @@ class Ops:
                     pass
         return True
 
-    def _bc_run(self, grid):
+    def _bc_run(self, grid, sz=40):
         d = self.d
-        safe, pick = d["lift_safe_us"], d["lift_pick_us"]
+        safe = d["lift_safe_us"]
+        pick = self.grip_pick_us(sz) or d["lift_pick_us"]
+        prefix = self._bc_prefix(sz)
         park = (d["park_x10"], d["park_y10"])
         done = False
         try:
@@ -665,21 +918,21 @@ class Ops:
             yield "拍背景照"
             bg = self.grab_photo()
             os.makedirs(self.out_dir, exist_ok=True)
-            bg.save(self.out_dir + "/bc_bg.jpg")
+            bg.save("%s/%s_bg.jpg" % (self.out_dir, prefix))
             for i, (x10, y10) in enumerate(grid):
                 self.bc["i"] = i + 1
                 self.go_safe_then(x10, y10)
                 yield "%d/%d 放下" % (i + 1, len(grid))
                 self.set_lift(pick)
-                self.op_grip(True)
+                self.op_grip(True, size=sz)
                 self.sleep_ms(BC_SETTLE_MS)
                 self.set_lift(safe)
                 self.go_safe_then(*park)
                 yield "%d/%d 拍照" % (i + 1, len(grid))
                 photo = self.grab_photo()
-                path = "%s/bc_%02d.jpg" % (self.out_dir, i + 1)
+                path = "%s/%s_%02d.jpg" % (self.out_dir, prefix, i + 1)
                 photo.save(path)
-                photo.save(self.out_dir + "/bc_last.jpg")
+                photo.save("%s/%s_last.jpg" % (self.out_dir, prefix))
                 res = bd.find_block(bg, photo, self.cam_w, self.cam_h)
                 r = {"id": i + 1, "x10": x10, "y10": y10, "photo": path,
                      "px": None if res is None else [round(res[0], 2), round(res[1], 2)],
@@ -689,7 +942,7 @@ class Ops:
                 r["problem"] = problem
                 self.bc["results"].append(r)
                 self.bc_save()
-                self.log("bc point", i + 1, x10, y10, res, "regrip", target, problem)
+                self.log("bc point", sz, i + 1, x10, y10, res, "regrip", target, problem)
                 if problem:
                     r["px"] = None               # 这一点不参与拟合
                 if problem or self.bc["pause_req"]:
@@ -698,12 +951,12 @@ class Ops:
                     why = ("第 %d 点%s" % (i + 1, problem)) if problem else "第 %d 点照片已拍，已暂停" % (i + 1)
                     yield PAUSE + why + "：" + BC_HELP
                     target = None
-                    while self.st["grip"] != GRIP_CLOSE_US:
+                    while self.st["grip"] != self.grip_close_us(sz):
                         yield "%d/%d 重新拍照找块" % (i + 1, len(grid))
                         res2 = bd.find_block(bg, self.grab_photo(), self.cam_w, self.cam_h)
                         target, p2 = self.bc_regrip_target({"x10": x10, "y10": y10,
                                                             "px": None if res2 is None else [res2[0], res2[1]]})
-                        self.log("bc retry", i + 1, res2, target, p2)
+                        self.log("bc retry", sz, i + 1, res2, target, p2)
                         if not p2:
                             break
                         target = None
@@ -719,7 +972,7 @@ class Ops:
                 yield "%d/%d 夹回" % (i + 1, len(grid))
                 self.go_safe_then(*target)
                 self.set_lift(pick)
-                self.op_grip(False)
+                self.op_grip(False, size=sz)
                 self.sleep_ms(BC_SETTLE_MS)
                 self.set_lift(safe)
             self.go_safe_then(*park)
@@ -828,7 +1081,26 @@ class Ops:
         返回 ((x10, y10), None) 或 (None, 问题说明)。本轮数据还拟合不出映射时就回原放置点夹。"""
         if r["px"] is None:
             return None, "没找到块"
-        m = self.bc_map(self.bc["results"])
+        results = self.bc["results"]
+        skip = [q["id"] for q in results if q.get("area") is not None and q["area"] < 640]
+        m = self.bc_map(results, skip=skip)
+        # 若少数异常点拉高了残差，自动剔除最多 3 个最差离群点再拟合，避免整轮退化为盲夹
+        for _ in range(3):
+            if m is None:
+                break
+            rms = math.sqrt(sum(e * e for e in m[1]) / len(m[1]))
+            if rms <= BC_FIX_MAX_RMS_10:
+                break
+            ids = m[2]
+            if len(ids) <= BC_FIX_MIN_PTS + 1:
+                m = None
+                break
+            worst_idx = max(range(len(m[1])), key=lambda i: m[1][i])
+            if ids[worst_idx] == results[0]["id"]:
+                m = None
+                break
+            skip.append(ids[worst_idx])
+            m = self.bc_map(results, skip=skip)
         if m is None or math.sqrt(sum(e * e for e in m[1]) / len(m[1])) > BC_FIX_MAX_RMS_10:
             return (r["x10"], r["y10"]), None
         tx, ty = m[0](*r["px"])
@@ -931,31 +1203,43 @@ class Ops:
         # 自动找块（看得到的整个轮廓的重心）也单独拟合一份，给用同样方法找块的抓取程序用
         auto = self._bc_best([dict(r, px=r.get("auto_px")) for r in results], "px", slipped, m is not None)
         d = self.d
-        old = [p for p in d["points"] if p.get("via") != "block40"]
-        if old:
-            d["dot_points_backup"] = old            # 对点标定的点留作后备
-        d["points"] = [{"id": r["id"], "machine_x10": int(round(mach[r["id"]][0])),
-                        "machine_y10": int(round(mach[r["id"]][1])), "placed_x10": r["x10"],
-                        "placed_y10": r["y10"], "pixel": r["px"], "refined": True, "via": "block40",
-                        "photo": r["photo"]} for r in good]
-        refit(d)
-        d["fit"]["method"] = "block40"
-        d["fit"]["dropped"] = dropped
-        d["fit"]["positions"] = positions
-        d["fit"]["manual"] = sum(1 for r in good if r.get("manual"))
-        d["fit_auto"] = None if auto is None else dict({k: auto[0][k] for k in (
+        sz = self._bc_size()
+        pts_list = [{"id": r["id"], "machine_x10": int(round(mach[r["id"]][0])),
+                     "machine_y10": int(round(mach[r["id"]][1])), "placed_x10": r["x10"],
+                     "placed_y10": r["y10"], "pixel": r["px"], "refined": True,
+                     "via": "block%d" % sz, "photo": r["photo"]} for r in good]
+        fit_meta = dict(fit, method="block%d" % sz, dropped=dropped, positions=positions,
+                        manual=sum(1 for r in good if r.get("manual")))
+        fit_auto = None if auto is None else dict({k: auto[0][k] for k in (
             "matrix", "fit_rms_mm", "fit_max_mm", "loo_rms_mm", "loo_max_mm")},
             positions=auto[3], points=len(auto[1]), dropped=auto[2])
+        if sz == 20:
+            d["points_20"] = pts_list
+            d["fit_20"] = fit_meta
+            d["fit_auto_20"] = fit_auto
+        else:
+            old = [p for p in d["points"] if p.get("via") != "block40"]
+            if old:
+                d["dot_points_backup"] = old            # 对点标定的点留作后备
+            d["points"] = pts_list
+            refit(d)
+            d["fit"]["method"] = "block40"
+            d["fit"]["dropped"] = dropped
+            d["fit"]["positions"] = positions
+            d["fit"]["manual"] = fit_meta["manual"]
+            d["fit_auto"] = fit_auto
         self.save()
         self.bc["state"] = "done"
-        self.hint("放块标定完成：留一误差 %.1f mm（最大 %.1f），剔除 %s" % (
-            d["fit"]["loo_rms_mm"], d["fit"]["loo_max_mm"], dropped or "无"))
+        saved_fit = d["fit_20"] if sz == 20 else d["fit"]
+        self.hint("%dmm 放块标定完成：留一误差 %.1f mm（最大 %.1f），剔除 %s" % (
+            sz, saved_fit["loo_rms_mm"], saved_fit["loo_max_mm"], dropped or "无"))
 
-    OPS = {"jog": op_jog, "lift": op_lift, "grip": op_grip, "grip_adj": op_grip_adj, "grip_save": op_grip_save, "lim": op_lim, "limit": op_limit, "zero": op_zero,
+    OPS = {"jog": op_jog, "lift": op_lift, "lift_limit": op_lift_limit, "grip": op_grip, "grip_adj": op_grip_adj, "grip_save": op_grip_save, "grip_save_slot": op_grip_save_slot, "size_split": op_size_split, "lim": op_lim, "limit": op_limit, "zero": op_zero,
+           "turn": op_turn,
            "park": op_park, "drop": op_drop, "safe": op_safe, "pick": op_pick,
            "rec": op_rec, "tap": op_tap, "confirm": op_confirm, "cancel": op_cancel,
            "undo": op_undo, "test": op_test, "go_park": op_park_now, "go_home": op_go_home,
-           "bc_mark": op_bc_mark, "bc_auto": op_bc_auto, "bc_refit": op_bc_refit,
+           "bc_size": op_bc_size, "bc_mark": op_bc_mark, "bc_auto": op_bc_auto, "bc_refit": op_bc_refit,
            "bc_corner": op_bc_corner, "bc_start": op_bc_start, "bc_dry": op_bc_dry, "bc_pause": op_bc_pause, "bc_stop": op_bc_stop}
 
     def run(self, name, args):
@@ -984,7 +1268,8 @@ class Ops:
             "alive": self.link.alive(),
             "lift": st["lift"], "lift_lo": st["lift_lo"], "lift_hi": st["lift_hi"],
             "rec_lift_max": self.rec_lift_max(),
-            "grip": st["grip"], "grip_open_us": self.grip_open_us(), "lim": st["lim"], "hint": st["hint"],
+            "grip": st["grip"], "grip_open_us": self.grip_open_us(), "grip_by_size": self.grip_by_size(),
+            "size_split_mm": self.size_split_mm(), "lim": st["lim"], "hint": st["hint"],
             "limits": [v / 10.0 for v in self.limits()], "user_limits": bool(d.get("user_limits")),
             "pending": st["pending"] is not None, "photo_seq": st["photo_seq"],
             "tap": st["tap"], "refined": st["refined"], "test": st["test"],
@@ -996,8 +1281,13 @@ class Ops:
                 "fit_rms_mm": round(fit["fit_rms_mm"], 2), "fit_max_mm": round(fit["fit_max_mm"], 2),
                 "loo_rms_mm": None if fit.get("loo_rms_mm") is None else round(fit["loo_rms_mm"], 2),
                 "loo_max_mm": None if fit.get("loo_max_mm") is None else round(fit["loo_max_mm"], 2)},
+            "fit_20": None if "matrix" not in (d.get("fit_20") or {}) else {
+                "fit_rms_mm": round(d["fit_20"]["fit_rms_mm"], 2), "fit_max_mm": round(d["fit_20"]["fit_max_mm"], 2),
+                "loo_rms_mm": None if d["fit_20"].get("loo_rms_mm") is None else round(d["fit_20"]["loo_rms_mm"], 2),
+                "loo_max_mm": None if d["fit_20"].get("loo_max_mm") is None else round(d["fit_20"]["loo_max_mm"], 2),
+                "points": len(d.get("points_20") or [])},
             "camera": [self.cam_w, self.cam_h],
-            "bc": {"state": self.bc["state"], "i": self.bc["i"], "n": self.bc["n"], "msg": self.bc["msg"],
+            "bc": {"state": self.bc["state"], "size": self._bc_size(), "i": self.bc["i"], "n": self.bc["n"], "msg": self.bc["msg"],
                    "pause_req": self.bc["pause_req"],
                    "corners": [None if c is None else [c[0] / 10.0, c[1] / 10.0] for c in self.bc["corners"]],
                    "results": [{"id": r["id"], "x": r["x10"] / 10.0, "y": r["y10"] / 10.0, "px": r["px"],

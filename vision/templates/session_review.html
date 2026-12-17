@@ -23,7 +23,8 @@ canvas { width:100%; height:auto; display:block; cursor:default; border-radius:4
 canvas.drawing { cursor:crosshair; }
 .hint { color:var(--muted); font-size:13px; margin-top:6px; }
 #side { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; display:grid; gap:10px; align-content:start; max-height:calc(100vh - 90px); overflow:auto; }
-.inst { border:1px solid var(--line); border-radius:6px; padding:8px; display:grid; gap:6px; }
+.inst { border:1px solid var(--line); border-radius:6px; padding:8px; display:grid; gap:6px; transition:border-color .12s, background .12s; }
+.inst.active { border-color:#ff5500; background:#fff3e6; box-shadow:0 0 0 2px rgba(255,85,0,.22); }
 .inst.unset { border-color:var(--warn); background:#fff8ea; }
 .inst-head { display:flex; gap:8px; align-items:center; font-weight:600; }
 .swatch { width:14px; height:14px; border-radius:3px; flex:none; }
@@ -78,11 +79,18 @@ textarea { width:100%; min-height:54px; }
 </div>
 <script>
 const DATA = __PAYLOAD__;
+const ALLOWED_NAMES = ["cylinder", "cube", "cone", "sphere"];
 const COLORS = ["#e6194b","#3cb44b","#4363d8","#f58231","#911eb4","#42d4f4","#f032e6","#9a6324","#808000"];
 const MASK_LABELS = { sam:"贴边（SAM）", model:"模型原始", redo:"重画", polygon:"手动描边" };
 const canvas = document.getElementById("canvas"), ctx = canvas.getContext("2d");
 let index = 0, img = new Image(), decisions = {}, dragStart = null, dragNow = null;
-let mode = null, target = null, polyPoints = [];   // mode: "add" | "redo" | "poly"
+let mode = null, target = null, selectedId = null, hoverId = null, polyPoints = [];   // mode: "add" | "redo" | "poly"
+function activeInstId() { return hoverId || selectedId || target; }
+function updateSelectionUI() {
+  document.querySelectorAll("#instances .inst").forEach(el => {
+    el.classList.toggle("active", el.dataset.id === selectedId || el.dataset.id === target);
+  });
+}
 
 function setMode(next, id) {
   mode = next; target = id || null; polyPoints = []; dragStart = dragNow = null;
@@ -134,22 +142,42 @@ function renderList() {
     `已确认 ${counts.approved} · 不可用 ${counts.unusable} · 待审核 ${counts.pending} / 共 ${DATA.images.length}`;
 }
 
+function drawInst(inst, k, hi) {
+  const d = decisions[inst.id]; const mask = inst.masks[d.mask] || inst.masks[inst.default_mask];
+  const pts = mask.contour; if (!pts.length) return;
+  const isNot = d.class_name === DATA.not_block;
+  const color = isNot ? "#888888" : (d.class_name ? COLORS[DATA.names.indexOf(d.class_name)] : "#ffb000");
+  ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+  for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]);
+  ctx.closePath();
+  if (hi) {
+    ctx.setLineDash([]);
+    ctx.lineWidth = 7; ctx.strokeStyle = "#ffffff"; ctx.stroke();
+    ctx.lineWidth = 4; ctx.strokeStyle = "#ff5500"; ctx.stroke();
+    ctx.globalAlpha = 0.32; ctx.fillStyle = "#ffe600"; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.setLineDash([7, 4]); ctx.lineWidth = 2; ctx.strokeStyle = "#000000"; ctx.stroke();
+    ctx.setLineDash([]);
+    const [x, y] = mask.box; ctx.font = "bold 16px system-ui"; ctx.fillStyle = "#ffe600"; ctx.fillRect(x, Math.max(0, y - 20), 28, 20);
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5; ctx.strokeRect(x, Math.max(0, y - 20), 28, 20);
+    ctx.fillStyle = "#000"; ctx.fillText(String(k + 1), x + 6, Math.max(14, y - 5));
+    return;
+  }
+  ctx.setLineDash(isNot ? [5, 4] : []); ctx.lineWidth = 2; ctx.strokeStyle = color; ctx.stroke();
+  ctx.globalAlpha = isNot ? 0.08 : (activeInstId() ? 0.10 : 0.18);
+  ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1; ctx.setLineDash([]);
+  const [x, y] = mask.box; ctx.font = "bold 15px system-ui"; ctx.fillStyle = "#000"; ctx.fillRect(x, Math.max(0, y - 18), 26, 18);
+  ctx.fillStyle = "#fff"; ctx.fillText(String(k + 1), x + 5, Math.max(13, y - 4));
+}
 function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (img.complete) ctx.drawImage(img, 0, 0);
+  const hiId = activeInstId();
+  let hiEntry = null;
   current().instances.forEach((inst, k) => {
-    const d = decisions[inst.id]; const mask = inst.masks[d.mask] || inst.masks[inst.default_mask];
-    const pts = mask.contour; if (!pts.length) return;
-    const isNot = d.class_name === DATA.not_block;
-    const color = isNot ? "#888888" : (d.class_name ? COLORS[DATA.names.indexOf(d.class_name)] : "#ffb000");
-    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
-    for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]);
-    ctx.closePath();
-    ctx.setLineDash(isNot ? [5, 4] : []); ctx.lineWidth = 2; ctx.strokeStyle = color; ctx.stroke();
-    ctx.globalAlpha = isNot ? 0.08 : 0.18; ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1; ctx.setLineDash([]);
-    const [x, y] = mask.box; ctx.font = "bold 15px system-ui"; ctx.fillStyle = "#000"; ctx.fillRect(x, Math.max(0, y - 18), 26, 18);
-    ctx.fillStyle = "#fff"; ctx.fillText(String(k + 1), x + 5, Math.max(13, y - 4));
+    if (inst.id === hiId) hiEntry = [inst, k];
+    else drawInst(inst, k, false);
   });
+  if (hiEntry) drawInst(hiEntry[0], hiEntry[1], true);
   if ((mode === "add" || mode === "redo") && dragStart && dragNow) {
     ctx.strokeStyle = "#ffb000"; ctx.lineWidth = 2; ctx.setLineDash([6, 3]);
     ctx.strokeRect(dragStart[0], dragStart[1], dragNow[0] - dragStart[0], dragNow[1] - dragStart[1]); ctx.setLineDash([]);
@@ -173,7 +201,13 @@ function renderInstances() {
   }
   item.instances.forEach((inst, k) => {
     const d = decisions[inst.id];
-    const card = document.createElement("div"); card.className = "inst" + (d.class_name ? "" : " unset");
+    const card = document.createElement("div");
+    card.dataset.id = inst.id;
+    card.className = "inst" + (d.class_name ? "" : " unset") + (selectedId === inst.id || target === inst.id ? " active" : "");
+    card.addEventListener("pointerdown", () => { if (selectedId !== inst.id) { selectedId = inst.id; updateSelectionUI(); draw(); } });
+    card.addEventListener("focusin", () => { if (selectedId !== inst.id) { selectedId = inst.id; updateSelectionUI(); draw(); } });
+    card.addEventListener("mouseenter", () => { if (hoverId !== inst.id) { hoverId = inst.id; draw(); } });
+    card.addEventListener("mouseleave", () => { if (hoverId === inst.id) { hoverId = null; draw(); } });
     const head = document.createElement("div"); head.className = "inst-head";
     const sw = document.createElement("span"); sw.className = "swatch";
     sw.style.background = d.class_name && d.class_name !== DATA.not_block ? COLORS[DATA.names.indexOf(d.class_name)] : "#bbb";
@@ -185,7 +219,7 @@ function renderInstances() {
         `，两种轮廓重合度 ${inst.sam_model_iou}`;
     const sel = document.createElement("select"); sel.setAttribute("aria-label", `物块 ${k + 1} 的形状`);
     const blank = new Option("请选择形状", ""); blank.disabled = true; sel.add(blank);
-    DATA.names.forEach(n => sel.add(new Option(label(n), n)));
+    DATA.names.filter(n => ALLOWED_NAMES.includes(n)).forEach(n => sel.add(new Option(label(n), n)));
     sel.add(new Option(label(DATA.not_block), DATA.not_block));
     sel.value = d.class_name;
     sel.onchange = () => { d.class_name = sel.value; renderInstances(); draw(); };
@@ -221,7 +255,7 @@ function renderInstances() {
 
 function go(i) {
   if (i < 0 || i >= DATA.images.length) return;
-  index = i; mode = null; target = null; polyPoints = []; canvas.classList.remove("drawing");
+  index = i; mode = null; target = null; selectedId = null; hoverId = null; polyPoints = []; canvas.classList.remove("drawing");
   document.getElementById("add").classList.remove("on"); document.getElementById("polybar").hidden = true;
   initDecisions(); renderList(); renderInstances(); setMsg("");
   if ((current().overlaps || []).length) showOverlaps(current(), "");

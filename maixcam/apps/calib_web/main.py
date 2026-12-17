@@ -143,6 +143,9 @@ def make_handler(sh):
             return self.headers.get("X-Key") == sh.key
 
         def do_GET(self):
+            if self.path == '/desktop':
+                from calib_desktop import desktop
+                return desktop(self, sh.key)
             p = self.path.split("?", 1)[0]
             if p in ("/", "/index.html"):
                 with open(page_path, "rb") as f:
@@ -162,14 +165,17 @@ def make_handler(sh):
                 return self._send(200, body, "image/jpeg")
             if p == "/bc.jpg":
                 try:
-                    with open(OUT_DIR + "/bc_last.jpg", "rb") as f:
+                    q = dict(kv.split("=", 1) for kv in self.path.split("?", 1)[1].split("&") if "=" in kv) if "?" in self.path else {}
+                    prefix = "bc20" if q.get("sz") == "20" else "bc"
+                    with open(OUT_DIR + "/%s_last.jpg" % prefix, "rb") as f:
                         return self._send(200, f.read(), "image/jpeg")
                 except Exception:
                     return self._send(404, b"no photo", "text/plain")
             if p == "/bcp.jpg":                  # 放块标定第 id 张照片（回看标点）
                 try:
                     q = dict(kv.split("=", 1) for kv in self.path.split("?", 1)[1].split("&") if "=" in kv)
-                    with open(OUT_DIR + "/bc_%02d.jpg" % int(q.get("id", "")), "rb") as f:
+                    prefix = "bc20" if q.get("sz") == "20" else "bc"
+                    with open(OUT_DIR + "/%s_%02d.jpg" % (prefix, int(q.get("id", ""))), "rb") as f:
                         return self._send(200, f.read(), "image/jpeg")
                 except Exception:
                     return self._send(404, b"no photo", "text/plain")
@@ -182,6 +188,9 @@ def make_handler(sh):
             return self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
+            if self.path == '/desktop':
+                from calib_desktop import desktop
+                return desktop(self, sh.key)
             if self.path.split("?", 1)[0] != "/op" or not self._key_ok():
                 return self._send(403, b"bad key", "text/plain")
             try:

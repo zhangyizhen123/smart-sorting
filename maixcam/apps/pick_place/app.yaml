@@ -1,6 +1,6 @@
 id: pick_place
 name: Pick Place
-name[zh]: 点哪抓哪
+name[zh]: 分拣程序
 version: 0.1.0
 icon: icon.png
 author: user

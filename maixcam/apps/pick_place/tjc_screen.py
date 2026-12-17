@@ -18,6 +18,8 @@ SCREEN_UART = ("/dev/ttyS4", 9600)
 N_BINS = 6
 GRID_BCO_NORMAL = 8519
 GRID_BCO_ACTIVE = 4710
+SCREEN_BG_DARK = 6406
+SCREEN_FG_WHITE = 65535
 
 
 def open_maix_uart():
@@ -82,6 +84,14 @@ class TjcScreen:
             return True
         return self.wait_ack(timeout_ms) if confirm else True
 
+    def show_done(self, text="分拣结束", confirm=True, timeout_ms=300):
+        """分拣任务结束后仅更新顶栏文本。"""
+        self.send('t0.txt="%s"' % str(text).replace('"', "'"))
+        if self.blind:
+            self.sleep_ms(100)
+            return True
+        return self.wait_ack(timeout_ms) if confirm else True
+
     def reset(self, total=0):
         """每轮开始：清空显示。pic 用 255 之类越界值不可靠，这里让工程里 p0 回到默认空白图 ID=16。"""
         self.send("n0.val=0")
@@ -112,8 +122,12 @@ class TjcGridScreen(TjcScreen):
             return True
         return self.wait_ack(timeout_ms) if confirm else True
 
-    def reset(self, total=0, confirm=True, timeout_ms=800):
-        """每轮开始清零顶栏并清空 1~6 号格。"""
+    def reset(self, total=0, confirm=True, timeout_ms=800, redraw=False):
+        """每轮开始清零顶栏并清空 1~6 号格。redraw=True 时先重载第 0 页恢复底图。"""
+        if redraw:
+            self.send("page 0")
+            if self.blind:
+                self.sleep_ms(100)
         self.send("n0.val=0")
         self.send('t0.txt=""')
         self.send("n1.val=%d" % int(total))
@@ -125,6 +139,21 @@ class TjcGridScreen(TjcScreen):
             self.send("c%d.bco=%d" % (k, GRID_BCO_NORMAL))
         self.active_bin = None
         return self._finish(550, confirm=confirm, timeout_ms=timeout_ms)
+
+    def show_waiting(self, text="等待分拣开始", confirm=True, timeout_ms=400):
+        """清屏并居中显示开机等待提示，不依赖额外的 .tft 页面。"""
+        msg = str(text).replace('"', "'")
+        self.send("cls %d" % SCREEN_BG_DARK)
+        self.send(
+            'xstr 0,106,480,60,0,%d,%d,1,1,1,"%s"'
+            % (SCREEN_FG_WHITE, SCREEN_BG_DARK, msg)
+        )
+        return self._finish(150, confirm=confirm, timeout_ms=timeout_ms)
+
+    def show_done(self, text="分拣结束", confirm=True, timeout_ms=300):
+        """分拣任务结束后仅更新顶栏提示文本，保留序号、总数及六个盒子显示不变。"""
+        self.send('t0.txt="%s"' % str(text).replace('"', "'"))
+        return self._finish(100, confirm=confirm, timeout_ms=timeout_ms)
 
     def show_top(self, seq, shape, color, total, confirm=True, timeout_ms=300):
         """仅更新顶栏（用于手动 SLOT 0..5 或无盒号场景）。"""

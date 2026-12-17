@@ -230,8 +230,9 @@ class WebOpsTest(unittest.TestCase):
             self.ops.run("grip_adj", {"delta": 100})
         self.assertEqual(self.ops.st["grip"], wo.GRIP_OPEN_MAX_US)        # 不超范围
         self.ops.run("grip", {"open": False})
+        self.ops.st["grip"] = wo.GRIP_OPEN_MIN_US - 1
         with self.assertRaises(wo.OpError):
-            self.ops.run("grip_save", {})                                # 闭合状态不能存成「张开」
+            self.ops.run("grip_save", {})                                # 超出允许脉宽范围不能保存
 
     def test_user_xy_limits(self):
         self.assertIn("SL,0,1930,-500,900", self.dev.sent)          # init 下发当前限位
