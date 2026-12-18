@@ -13,7 +13,7 @@ SHAPE_NAMES_ZH = {
 # 若组委会官方颜色名不是「蓝」，只改这里和屏幕图片，不动别处。
 COLOR_NAMES_ZH = {
     "white": "白色", "qing": "蓝色", "blue": "蓝色", "cyan": "青色", "pink": "粉色",
-    "skyblue": "天蓝色", "yellow": "黄色", "red": "红色", "gray": "灰色",
+    "skyblue": "天蓝色", "yellow": "黄色", "red": "红色", "gray": "白色",
     "green": "绿色", "purple": "紫色", "black": "黑色", "orange": "橙色",
 }
 
@@ -24,12 +24,13 @@ DISPLAY_ORDER = tuple((s, c) for s in DISPLAY_SHAPES for c in DISPLAY_COLORS)
 BLANK_PIC_ID = 16
 BG_GRID_PIC_ID = 17
 
-SHAPE_ALIAS = {"tetrahedron": "cone"}
-COLOR_ALIAS = {"blue": "qing"}
+# 本轮验收只有正方体、圆柱、圆锥、球体；长方体误判归入正方体。
+SHAPE_ALIAS = {"tetrahedron": "cone", "cuboid": "cube"}
+COLOR_ALIAS = {"blue": "qing", "gray": "white"}
 
 
 def normalize_key(shape, color):
-    """归一颜色/形状别名（blue->qing、tetrahedron->cone）。"""
+    """归一颜色/形状别名（blue->qing、tetrahedron->cone、cuboid->cube）。"""
     s = str(shape).strip().lower()
     c = str(color).strip().lower()
     return (SHAPE_ALIAS.get(s, s), COLOR_ALIAS.get(c, c))

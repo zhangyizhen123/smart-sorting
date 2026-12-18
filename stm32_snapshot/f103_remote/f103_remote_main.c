@@ -1,114 +1,161 @@
 /**
   ******************************************************************************
   * @file    main.c
-  * @brief   Ïà»úÒ£¿ØÈıÖá: X / Y Ìì³µ  +  µ×²¿×ªÅÌÃ¿´Î 60¡ã   (STM32F103C8T6)
+  * @brief   ç›¸æœºé¥æ§ä¸‰è½´: X / Y å¤©è½¦  +  åº•éƒ¨è½¬ç›˜æ¯æ¬¡ 60Â°   (STM32F103C8T6)
   *
-  *  ¼Ü¹¹:  MaixCAM2 (´¥ÆÁÒ£¿Ø) --UART0--> STM32 --UART2/3--> ÈıÌ¨ PD42S1
+  *  æ¶æ„:  MaixCAM2 (è§¦å±é¥æ§) --UART0--> STM32 --UART2/3--> ä¸‰å° PD42S1
   *
-  *  ============================== ½Ó Ïß ==============================
-  *   Ïà»ú -> STM32
+  *  ============================== æ¥ çº¿ ==============================
+  *   ç›¸æœº -> STM32
   *      MaixCAM2 A28 (U0T) --> STM32 PA10 (USART1_RX)
   *      MaixCAM2 A29 (U0R) --> STM32 PA9  (USART1_TX)
   *      MaixCAM2 GND       --> STM32 GND
   *
-  *   X Öá (µØÖ· 01) + ×ªÅÌ (µØÖ· 03)  ¹²ÓÃÒ»Â·
-  *      STM32 PA2 (USART2_TX) --> X Çı¶¯Æ÷ R/B/L  ºÍ  ×ªÅÌÇı¶¯Æ÷ R/B/L  (²¢Áª)
-  *      STM32 PA3 (USART2_RX) --> Á½Ì¨Çı¶¯Æ÷µÄ T/A/H ¶¼²»½Ó (Ö»·¢²»ÊÕ)
+  *   X è½´ (åœ°å€ 01) + è½¬ç›˜ (åœ°å€ 03)  å…±ç”¨ä¸€è·¯
+  *      STM32 PA2 (USART2_TX) --> X é©±åŠ¨å™¨ R/B/L  å’Œ  è½¬ç›˜é©±åŠ¨å™¨ R/B/L  (å¹¶è”)
+  *      STM32 PA3 (USART2_RX) --> ä¸¤å°é©±åŠ¨å™¨çš„ T/A/H éƒ½ä¸æ¥ (åªå‘ä¸æ”¶)
   *
-  *   Y Öá (µØÖ· 02) ¶ÀÁ¢Ò»Â·
-  *      STM32 PB10 (USART3_TX) --> Y Çı¶¯Æ÷ R/B/L
-  *      STM32 PB11 (USART3_RX) --> Y Çı¶¯Æ÷ T/A/H   (½Ó²»½Ó¶¼ĞĞ)
+  *   Y è½´ (åœ°å€ 01) ç‹¬ç«‹ä¸€è·¯
+  *      STM32 PB10 (USART3_TX) --> Y é©±åŠ¨å™¨ R/B/L
+  *      STM32 PB11 (USART3_RX) --> Y é©±åŠ¨å™¨ T/A/H   (æ¥ä¸æ¥éƒ½è¡Œ)
   *
-  *   µçÔ´: ÈıÌ¨Çı¶¯Æ÷ V+ ½Ó 24V, GND ½Ó 24V ¸º¼«, ²¢ÇÒºÍ STM32 ¹²µØ
+  *   ç”µæº: ä¸‰å°é©±åŠ¨å™¨ V+ æ¥ 24V, GND æ¥ 24V è´Ÿæ, å¹¶ä¸”å’Œ STM32 å…±åœ°
   *
-  *   !! ÈıÌ¨Çı¶¯Æ÷µÄ ID µØÖ·±ØĞëÔÚÃæ°åÀïÉè³É²»Ò»Ñù:
-  *         X = 01      Y = 02      ×ªÅÌ = 03
-  *      ³ö³§¶¼ÊÇ 01, ²»Éè¾Í»á"µãÒ»¸ö¶¯Á½¸ö"¡£
+  *   åŒä¸€æ¡ä¸²å£æ€»çº¿ä¸Šçš„é©±åŠ¨å™¨åœ°å€å¿…é¡»ä¸åŒã€‚
+  *      USART2: X = 01, è½¬ç›˜ = 03      USART3: Y = 01
   *
-  *  ========================= Ïà»ú -> STM32 Ğ­Òé =========================
-  *   115200 8N1, Ã¿ÌõÖ¸ÁîÒÔ \n ½áÎ², µ¥Î» 0.1mm
-  *      JX+10 / JX-10    X Ïà¶Ôµã¶¯ 1.0mm
-  *      JY+10 / JY-10    Y Ïà¶Ôµã¶¯ 1.0mm
-  *      RT+1  / RT-1     ×ªÅÌ +60¡ã / -60¡ã
-  *      TS3              ×ªÅÌ×ßµ½µÚ 3 ¸ñ (0~5, ×î½ü·½Ïò)
-  *      GH               XY »ØÁã (×ß»Ø 0,0)
-  *      ZH               µ±Ç°Î»ÖÃ¼ÇÎª 0 µã
-  *      PS               ²éÑ¯Î»ÖÃ
-  *      ST               ¼±Í£(Ëø´æ, ·¢ MD ½â³ı)
-  *      MD / AT          ÊÖ¶¯(Ò£¿Ø) / ×Ô¶¯(¾Ü¾øµã¶¯) Ä£Ê½
-  *      ?               ĞÄÌø (ÊÖ¶¯Ä£Ê½ÏÂ 3 ÃëÃ»Ö¸Áî×Ô¶¯Í£»ú)
+  *  ========================= ç›¸æœº -> STM32 åè®® =========================
+  *   115200 8N1, æ¯æ¡æŒ‡ä»¤ä»¥ \n ç»“å°¾, å•ä½ 0.1mm
+  *      JX+10 / JX-10    X ç›¸å¯¹ç‚¹åŠ¨ 1.0mm
+  *      JY+10 / JY-10    Y ç›¸å¯¹ç‚¹åŠ¨ 1.0mm
+  *      RT+1  / RT-1     è½¬ç›˜ +60Â° / -60Â°
+  *      TS3              è½¬ç›˜èµ°åˆ°ç¬¬ 3 æ ¼ (0~5, æœ€è¿‘æ–¹å‘)
+  *      GH               XY å›é›¶ (èµ°å› 0,0)
+  *      ZH               å½“å‰ä½ç½®è®°ä¸º 0 ç‚¹
+  *      PS               æŸ¥è¯¢ä½ç½®
+  *      ST               æ€¥åœ(é”å­˜, å‘ MD è§£é™¤)
+  *      MD / AT          æ‰‹åŠ¨(é¥æ§) / è‡ªåŠ¨(æ‹’ç»ç‚¹åŠ¨) æ¨¡å¼
+  *      ?               å¿ƒè·³ (æ‰‹åŠ¨æ¨¡å¼ä¸‹ 3 ç§’æ²¡æŒ‡ä»¤è‡ªåŠ¨åœæœº)
   *
-  *   STM32 -> Ïà»ú:  READY / OK / DONE / ERR / POS,x,y,slot
+  *   STM32 -> ç›¸æœº:  READY / OK / DONE / ERR / POS,x,y,slot
   *
-  *  ============================== Ëµ Ã÷ ================================
-  *   1) X/Y ÓÃ 0xF3 Ïà¶ÔÔË¶¯ + ±¾»ú¼ÇÕË, ²»ÒÀÀµÇı¶¯Æ÷Áãµã
-  *   2) ×ªÅÌ 60¡ã ÓÃ"ÓàÊı¹ö¶¯": 6 ´ÎÕıºÃ 51200, ³¤ÆÚ²»ÀÛ»ıÎó²î
-  *   3) ×ªÅÌÈôÊÇ A4988/TB6600 Âö³åĞÍ, °Ñ TURNTABLE_PULSE ¸Ä³É 1
+  *  ===================== åŠ å›ºç‰ˆæ”¹åŠ¨ (2026-11-29, ä»“åº“ç‰ˆ) =====================
+  *   åŸºäºæ¿ä¸Š f103_remote å¿«ç…§ (stm32_snapshot/f103_remote/), æŒ‡ä»¤æ ¼å¼ä¸å˜, åªæ”¹äº†:
+  *   1) ä¸Šç”µä¸²å£é™é»˜: ä¸å†å‘ READY; æ”¶åˆ°ç¬¬ä¸€æ¡åˆæ³•æŒ‡ä»¤æ‰å›åŒ…, 3 ç§’æ²¡æœ‰åˆæ³•æŒ‡ä»¤é‡æ–°é™é»˜.
+  *      é™é»˜æœŸé—´çš„éæ³•è¡Œ(MaixCAM å¼€æœºæ—¥å¿—)æ—¢ä¸æ‰§è¡Œä¹Ÿä¸å› ERR, é˜²æ­¢æ‰“æ–­ U-Boot.
+  *   2) X/Y ç­‰å¾…æ—¶é—´è®¡å…¥åŠ å‡é€Ÿæ–œå¡(f1_move_ms), DONE åœ¨æ¨¡å‹æ—¶é—´ + 250ms åæ‰å›;
+  *      æ–œå¡æ¯”ä¾‹ WK,<åƒåˆ†æ¯”> å¯ç°åœºè°ƒ, WK? æŸ¥è¯¢.
+  *   3) è¿ç»­ç‚¹åŠ¨ JG æ”¹ä¸ºåˆ†æ®µ(æ¯æ®µ 5mm)ç›¸å¯¹ç§»åŠ¨, ä½ç½® = å®é™…å‘å‡ºçš„è®¡æ•°ä¹‹å’Œ;
+  *      JGS æ¾æ‰‹ä¸å†åˆ¹è½¦, å½“å‰æ®µèµ°å®Œå³åœ(æœ€å¤šå†èµ° 5mm).
+  *   4) MD æ¨¡å¼ 3 ç§’æ— æŒ‡ä»¤åœæœºä¿ç•™.
+  *   5) ä¿® PK,<åƒåˆ†æ¯”> æ°¸è¿œå› ERR çš„é—®é¢˜(åŸæ¥æ˜¯æ•´ä¸²æ¯”è¾ƒ).
+  *   ä¸ç¡¬ä»¶æ— å…³çš„é€»è¾‘åœ¨ f103_logic.c, ä¸»æœºæµ‹è¯• test_f103_logic.c.
+  *
+  *  ============================== è¯´ æ˜ ================================
+  *   1) X/Y ç”¨ 0xF3 ç›¸å¯¹è¿åŠ¨ + æœ¬æœºè®°è´¦, ä¸ä¾èµ–é©±åŠ¨å™¨é›¶ç‚¹
+  *   2) è½¬ç›˜ 60Â° ç”¨"ä½™æ•°æ»šåŠ¨": 6 æ¬¡æ­£å¥½ 51200, é•¿æœŸä¸ç´¯ç§¯è¯¯å·®
+  *   3) è½¬ç›˜è‹¥æ˜¯ A4988/TB6600 è„‰å†²å‹, æŠŠ TURNTABLE_PULSE æ”¹æˆ 1
   ******************************************************************************
   */
 
 #include "stm32f10x.h"
 #include <string.h>
 
-/* ============================== 1. ²ÎÊı ============================== */
+#include "f103_logic.h"
 
-#define COUNTS_PER_REV    51200          /* PD42S1 Î»ÖÃµ¥Î»: Ò»È¦ */
+/* ============================== 1. å‚æ•° ============================== */
+
+#define COUNTS_PER_REV    51200          /* PD42S1 ä½ç½®å•ä½: ä¸€åœˆ */
 
 #define ADDR_X            0x01u
-#define ADDR_Y            0x02u
+#define ADDR_Y            0x01u            /* Y åœ¨ç‹¬ç«‹çš„ USART3 ä¸Š, åœ°å€ç”¨ 01(ä¸ X åŒåœ°å€ä¸å†²çª); å­˜æ¡£å: 12æœˆ13æ—¥_ Yè½´åœ°å€1 */
 #define ADDR_TT           0x03u
 
-#define XY_RPM            120u           /* X/Y ËÙ¶È */
-#define XY_ACCEL          180u           /* X/Y ¼Ó¼õËÙ 0~255 */
-#define TT_RPM            15u            /* ×ªÅÌÑ²º½ËÙ¶È */
-#define TT_ACCEL          100u           /* ×ªÅÌ¼Ó¼õËÙµµ (100 = ¸É´àµØÆğÍ£) */
-#define TT_DEG            60u            /* Ã¿¸ñ 60 ¶È */
-#define TT_FIN_CNT        1000           /* Á½¶ÎÊ½: ×îºóÕâ¶ÎÓÃÂıËÙÌù½ü(Î»ÖÃµ¥Î») */
-#define TT_FIN_RPM        3u             /* Á½¶ÎÊ½: ×îºóÕâ¶ÎµÄËÙ¶È(3 RPM, ¹ı³å <1 ¶È) */
+#define XY_RPM            120u           /* X/Y é€Ÿåº¦ (åŒè·¯åˆ†å‹ä¾›ç”µåæ¢å¤åŒè½´åŒé€Ÿ) */
+#define XY_ACCEL          115u           /* X/Y åŠ å‡é€Ÿ 0~255 (ç•¥æŸ”äº 140 å…¼é¡¾å¿«ä¸ç¨³) */
+#define XY_STAGGER_MS     30u            /* X/Y åŒè½´åŒæ—¶èµ°æ—¶å¾®é”™å³°å¯åŠ¨é—´éš”(ms) */
+#define TT_RPM            8u             /* å®æµ‹æœ€ä¼˜é»˜è®¤é€Ÿåº¦ 8 RPM (60åº¦çº¦ 1.55s, å«250msåœç¨³åˆ¹è½¦) */
+#define TT_ACCEL          180u           /* å®æµ‹æœ€ä¼˜é»˜è®¤åŠ å‡é€Ÿæ¡£: 180 */
+#define TT_DEG            60u            /* æ¯æ ¼ 60 åº¦ */
+#define TT_FIN_CNT        0              /* 0 = ä¸åˆ†ä¸¤æ®µ: å…¨ç¨‹å•æ®µæ’å®šé€Ÿåº¦èµ°åˆ°ä½ */
+#define TT_FIN_RPM        1u             /* ä¸¤æ®µå¼æ”¶å°¾: 1 RPM = 6 åº¦/s, æœ€åçº¦ 7 åº¦ç”¨ 1.17s çˆ¬è¿›å» */
 
-#define SOFT_LIMIT_10     2800           /* XY ÈíÏŞÎ» 0 ~ 280.0mm (µ¥Î» 0.1mm) */
-#define LIM_FREE_10       3000           /* ¹ØµôÈíÏŞÎ»ºó¿É×ß·¶Î§: +/-300.0mm */
-#define WAIT_MARGIN_MS    250u           /* µÈÔË¶¯µ½Î»µÄÓàÁ¿ */
+/* åˆ°ä½ç«‹åˆ»åˆ¹è½¦: æœ«æ®µ(æ…¢é€Ÿè´´åˆ)èµ°å®Œçš„ç¬é—´å°±å‘ 0xFC, è€Œä¸æ˜¯ç­‰ TT_WaitMs(t+t/2+300)
+ * å¤šç­‰çš„é‚£ 400~500ms æ­£å¥½æ˜¯è‡ªæ¿€éœ‡è¡æˆå½¢çš„æ—¶é—´, æ‰€ä»¥å¿…é¡»æå‰åˆ¹. */
+#define TT_BRAKE_NOW      1              /* 1 = è½¬å®Œå‘ 0xFC åˆ¹è½¦(å±å¹•æ˜¾ç¤º"åˆ¹è½¦"ã€æŠ±æ­»ã€ä¸è‡ªæ¿€); 0 = ç¼–è¯‘å…³é—­ */
+#define TT_BRAKE_MARGIN_MS 250u          /* é»˜è®¤åˆ¹è½¦å‰åœç¨³ç­‰å¾…(ms), è¿è¡Œæ—¶å¯ç”¨ TB,<0|1>,<ms> è°ƒæ•´ */
 
-/* °´×¡Á¬¶¯: Ò»´Î³¤×ß(ºÍ»ØÁãÍ¬Ò»ÖÖÔË¶¯), ËÉÊÖÉ²³µ; Î»ÖÃ°´Ê±¼ä¹ÀËã */
-#define JOG_RPM           120u           /* Á¬¶¯ËÙ¶È 10mm/s */
-#define JOG_ACCEL         180u           /* Á¬¶¯¼Ó¼õËÙ */
-#define JOG_MAX_10        1000           /* µ¥´Î×î¶à 100mm, ×ßÍê°´×¡»áĞøÏÂÒ»¶Î */
+/* 0 = é—­ç¯ç›¸å¯¹(0xF3,åŒå‘); 1 = å¼€ç¯ç›¸å¯¹(0xE2); 2 = é—­ç¯ç»å¯¹(0xF2,å•å‘æ­£è½¬é€’å¢,é›¶ç´¯ç§¯è¯¯å·®).
+ * è¿è¡Œæ—¶å¯ç”¨ TMODE,0 / TMODE,1 / TMODE,2 ç«‹å³åˆ‡æ¢(é‡å¯æ¢å¤æ­¤é»˜è®¤å€¼). */
+#define TT_MODE_DEFAULT   2u
 
-#define LINK_TIMEOUT_MS   3000u          /* ÊÖ¶¯Ä£Ê½ 3 ÃëÎŞÖ¸Áî -> Í£»ú */
+/* é¦–æ¬¡è½¬ç›˜åŠ¨ä½œå‰è‡ªåŠ¨å†™å…¥é©±åŠ¨å™¨å†…å­˜çš„å®æµ‹ PID (ä¸å‘ä¸Šç”µå¸§, ä¿æŒä¸Šç”µé™é»˜; è¿è¡Œæ—¶ TPID å¯è¦†ç›–) */
+#define TT_PID_INIT_EN    1
+#define TT_PID_INIT_P     550u
+#define TT_PID_INIT_I     0u
+#define TT_PID_INIT_D     700u
 
-/* »ØÁã: ÏÈ¿ìËÙ½Ó½ü, ×îºó HOME_FAST_10 »»µÍËÙÑ¹½øÈ¥, ±ÜÃâ×²¼«ÏŞºÍÎË½Ğ */
-#define HOME_FAST_10      80             /* ×îºó 8.0mm ¿ªÊ¼µÍËÙ */
-#define HOME_SLOW_RPM     50u            /* µÍËÙ¶ÎËÙ¶È(Ô¼ 4.2mm/s) */
+/* å¼€æœºè‡ªåŠ¨"å‡åŠå¢ç›Š"è¯•éªŒ: æ¥å¥½ PA3 åè¯» 0x27, æŠŠ P/I/D å„å‡åŠå†™å› 0x63(ä¸ä¿å­˜).
+ * ç”¨äºéªŒè¯"é˜»å°¼ä¸è¶³"æ˜¯å¦ç”± PID å¢ç›Šå¼•èµ·. æ¢å¤å‡ºå‚: æ–­ç”µé‡å¯(å†™å…¥ä¸ä¿å­˜). */
+#define TT_PID_AUTOSOFT   0
+#define TT_PID_SOFT_NUM   1u
+#define TT_PID_SOFT_DEN   2u
+
+/* è¯»ä¸åˆ° PID æ—¶çš„ç›²å†™å€¼(æ¥è‡ªæ‰‹å†Œç¤ºä¾‹ P=300 I=30 D=380 çš„ä¸€åŠ).
+ * ä¸ä¿å­˜(ä¸å‘ 0x04) -> æ–­ç”µå³æ¢å¤å‡ºå‚, å¯å®‰å…¨è¯•é”™. */
+#define TT_PID_BLIND      0
+#define TT_PID_BLIND_P    150u
+#define TT_PID_BLIND_I    15u
+#define TT_PID_BLIND_D    190u           /* åˆ¹è½¦ä½™é‡(ms): åªè¡¥ä¸²å£å¸§æ—¶é—´+æŠ–åŠ¨; 80 å¤ªå¿«(åˆ¹æ™šä¼šå…ˆèµ·éœ‡) */
+
+#define SOFT_LIMIT_10     2800           /* XY è½¯é™ä½ 0 ~ 280.0mm (å•ä½ 0.1mm) */
+#define LIM_FREE_10       3000           /* å…³æ‰è½¯é™ä½åå¯èµ°èŒƒå›´: +/-300.0mm */
+#define WAIT_MARGIN_MS    250u           /* ç­‰è¿åŠ¨åˆ°ä½çš„ä½™é‡ */
+
+/* æŒ‰ä½è¿åŠ¨ (2026-11-29 æ”¹): åˆ†æ®µç›¸å¯¹ç§»åŠ¨, æ¯æ®µèµ°å®Œå†å‘ä¸‹ä¸€æ®µ, æ¾æ‰‹åå½“å‰æ®µèµ°å®Œå³åœ;
+ * ä½ç½® = å®é™…å‘ç»™é©±åŠ¨å™¨çš„è®¡æ•°ä¹‹å’Œ, ä¸å†æŒ‰"æ—¶é—´ x é€Ÿåº¦"ä¼°ç®— */
+#define JOG_RPM           120u           /* è¿åŠ¨é€Ÿåº¦ */
+#define JOG_ACCEL         180u           /* è¿åŠ¨åŠ å‡é€Ÿ */
+#define JOG_CHUNK_10      50             /* æ¯æ®µ 5.0mm: æ¾æ‰‹åæœ€å¤šå†èµ°è¿™ä¹ˆè¿œ */
+#define JOG_GAP_MS        80u            /* æ¯æ®µæ¨¡å‹æ—¶é—´ä¹‹å¤–çš„ä½™é‡ */
+
+/* ç­‰å¾…æ—¶é—´é‡Œçš„åŠ å‡é€Ÿæ–œå¡æ¯”ä¾‹(åƒåˆ†æ¯”), WK æŒ‡ä»¤å¯æ”¹; 0 = å’ŒåŸå›ºä»¶ä¸€æ ·ä¸ç®—æ–œå¡ */
+#define RAMP_SCALE_DEFAULT 1000u
+
+/* æ‰‹åŠ¨æ¨¡å¼ 3 ç§’æ— æŒ‡ä»¤ -> åœæœº: è§ f103_logic.h çš„ F1_LINK_TIMEOUT_MS */
+
+/* å›é›¶: å…ˆå¿«é€Ÿæ¥è¿‘, æœ€å HOME_FAST_10 æ¢ä½é€Ÿå‹è¿›å», é¿å…æ’æé™å’Œå—¡å« */
+#define HOME_FAST_10      80             /* æœ€å 8.0mm å¼€å§‹ä½é€Ÿ */
+#define HOME_SLOW_RPM     50u            /* ä½é€Ÿæ®µé€Ÿåº¦(çº¦ 4.2mm/s) */
 #define HOME_SLOW_ACCEL   60u
 
-/* 1 = ×ªÅÌÓÃÂö³åĞÍÇı¶¯Æ÷ (A4988/TB6600); 0 = ×ªÅÌÒ²ÊÇ PD42S1 ´®¿Ú */
+/* 1 = è½¬ç›˜ç”¨è„‰å†²å‹é©±åŠ¨å™¨ (A4988/TB6600); 0 = è½¬ç›˜ä¹Ÿæ˜¯ PD42S1 ä¸²å£ */
 #define TURNTABLE_PULSE   0
 
 #if (TURNTABLE_PULSE == 1)
-#define TT_PULSES_PER_REV 3200           /* Ï¸·Ö 16 Ê±: 200*16 */
+#define TT_PULSES_PER_REV 3200           /* ç»†åˆ† 16 æ—¶: 200*16 */
 #define TT_FREQ_HZ        2000u
 #define TT_DIR_POS        1
 #endif
 
-/* Ò»È¦×ß¶àÉÙ mm (Êµ²â: 2 È¦ = 7.3mm -> 3.65) */
-#define MM_PER_REV_X     36.5f          /* Ò»È¦×ß¶àÉÙ mm (Êµ²â: ÆÁÄ» 10.0 -> Êµ¼ÊÔ¼ 10cm) */
-#define MM_PER_REV_Y     36.5f          /* Ò»È¦×ß¶àÉÙ mm (Í¬ÉÏ, Y Çë¸´ºË) */
+/* ä¸€åœˆèµ°å¤šå°‘ mm (å®æµ‹: 2 åœˆ = 7.3mm -> 3.65) */
+#define MM_PER_REV_X     36.5f          /* ä¸€åœˆèµ°å¤šå°‘ mm (å®æµ‹: å±å¹• 10.0 -> å®é™…çº¦ 10cm) */
+#define MM_PER_REV_Y     36.5f          /* ä¸€åœˆèµ°å¤šå°‘ mm (åŒä¸Š, Y è¯·å¤æ ¸) */
 
-/* 0.1mm ¶ÔÓ¦¶àÉÙ¸öÎ»ÖÃµ¥Î» */
+/* 0.1mm å¯¹åº”å¤šå°‘ä¸ªä½ç½®å•ä½ */
 #define CNT_PER_MM10_X    ((int32_t)(COUNTS_PER_REV / MM_PER_REV_X / 10.0f + 0.5f))
 #define CNT_PER_MM10_Y    ((int32_t)(COUNTS_PER_REV / MM_PER_REV_Y / 10.0f + 0.5f))
 
 #define LED_PORT   GPIOC
 #define LED_PIN    GPIO_Pin_13
 
-/* ============================== 2. »ù´¡ ============================== */
+/* ============================== 2. åŸºç¡€ ============================== */
 
-/* ÓÃ TIM4 ×ö 1ms Ê±»ù(SysTick ÔÚ stm32f10x_it.c ÀïÒÑ¾­±»Õ¼ÓÃÁË) */
+/* ç”¨ TIM4 åš 1ms æ—¶åŸº(SysTick åœ¨ stm32f10x_it.c é‡Œå·²ç»è¢«å ç”¨äº†) */
 static volatile uint32_t s_ms = 0u;
 
 
-void Sv_Tick(void);              /* ¶æ»úĞ±ÆÂ, ÊµÏÖÔÚ 5b ¶Î */
+void Sv_Tick(void);              /* èˆµæœºæ–œå¡, å®ç°åœ¨ 5b æ®µ */
 void TIM4_IRQHandler(void)
 {
     if (TIM_GetITStatus(TIM4, TIM_IT_Update) != RESET)
@@ -159,13 +206,13 @@ static int32_t Abs32(int32_t v)
     return (v < 0) ? -v : v;
 }
 
-/* ×ß counts ¸öÎ»ÖÃµ¥Î»¡¢ËÙ¶È rpm Ê±µÄÀíÂÛºÄÊ±(ms) */
-static uint32_t MoveMs(int32_t counts, uint32_t rpm)
+
+/* X/Y è¿åŠ¨çš„ç­‰å¾…æ—¶é—´(ms, ä¸å«ä½™é‡): åŒ€é€Ÿ + åŠ å‡é€Ÿæ–œå¡, è§ f103_logic.c */
+static uint32_t s_ramp_scale = RAMP_SCALE_DEFAULT;
+
+static uint32_t XyWaitMs(int32_t counts, uint32_t rpm, uint8_t accel)
 {
-    if (rpm == 0u) { rpm = 1u; }
-    /* ÓÃ 64 Î»Ëã, 280mm Ê± counts*60000 »á³¬¹ı 32 Î» */
-    return (uint32_t)(((uint64_t)Abs32(counts) * 60000ull) /
-                      ((uint64_t)COUNTS_PER_REV * (uint64_t)rpm));
+    return f1_move_ms(counts, rpm, accel, s_ramp_scale, COUNTS_PER_REV);
 }
 
 static void Led_Init(void)
@@ -179,20 +226,20 @@ static void Led_Init(void)
     g.GPIO_Speed = GPIO_Speed_2MHz;
     GPIO_Init(LED_PORT, &g);
 
-    GPIO_SetBits(LED_PORT, LED_PIN);        /* µÍµçÆ½ÁÁ */
+    GPIO_SetBits(LED_PORT, LED_PIN);        /* ä½ç”µå¹³äº® */
 }
 
 static void Led_On(void)  { GPIO_ResetBits(LED_PORT, LED_PIN); }
 static void Led_Off(void) { GPIO_SetBits(LED_PORT, LED_PIN); }
 
-/* ============================== 3. ´®¿Ú ============================== */
+/* ============================== 3. ä¸²å£ ============================== */
 
 #define RXBUF_SIZE  256
 
 static volatile uint8_t  s_rx[RXBUF_SIZE];
 static volatile uint16_t s_rx_head = 0u;
 static volatile uint16_t s_rx_tail = 0u;
-static volatile uint8_t  s_rx_drop = 0u;   /* 1=»º³åÂú, ¶ªÆúµ½ÏÂÒ»¸ö»»ĞĞ, ·ÀÖ¹°ë¸öÃüÁî±»½âÎö */
+static volatile uint8_t  s_rx_drop = 0u;   /* 1=ç¼“å†²æ»¡, ä¸¢å¼ƒåˆ°ä¸‹ä¸€ä¸ªæ¢è¡Œ, é˜²æ­¢åŠä¸ªå‘½ä»¤è¢«è§£æ */
 
 static void Uart_SendBuf(USART_TypeDef *u, const uint8_t *p, uint8_t n)
 {
@@ -218,15 +265,15 @@ static void Uart_InitAll(void)
 
     g.GPIO_Speed = GPIO_Speed_50MHz;
 
-    /* USART1: PA9 TX / PA10 RX  -> Ïà»ú */
+    /* USART1: PA9 TX / PA10 RX  -> ç›¸æœº */
     g.GPIO_Pin = GPIO_Pin_9;  g.GPIO_Mode = GPIO_Mode_AF_PP;        GPIO_Init(GPIOA, &g);
     g.GPIO_Pin = GPIO_Pin_10; g.GPIO_Mode = GPIO_Mode_IN_FLOATING;  GPIO_Init(GPIOA, &g);
 
-    /* USART2: PA2 TX / PA3 RX  -> X(01) + ×ªÅÌ(03) */
+    /* USART2: PA2 TX / PA3 RX  -> X(01) + è½¬ç›˜(03) */
     g.GPIO_Pin = GPIO_Pin_2;  g.GPIO_Mode = GPIO_Mode_AF_PP;        GPIO_Init(GPIOA, &g);
     g.GPIO_Pin = GPIO_Pin_3;  g.GPIO_Mode = GPIO_Mode_IN_FLOATING;  GPIO_Init(GPIOA, &g);
 
-    /* USART3: PB10 TX / PB11 RX -> Y(02) */
+    /* USART3: PB10 TX / PB11 RX -> Y(01) */
     g.GPIO_Pin = GPIO_Pin_10; g.GPIO_Mode = GPIO_Mode_AF_PP;        GPIO_Init(GPIOB, &g);
     g.GPIO_Pin = GPIO_Pin_11; g.GPIO_Mode = GPIO_Mode_IN_FLOATING;  GPIO_Init(GPIOB, &g);
 
@@ -248,6 +295,14 @@ static void Uart_InitAll(void)
     nvic.NVIC_IRQChannelCmd                = ENABLE;
     NVIC_Init(&nvic);
 
+    /* USART2 æ”¶: è¯»è½¬å°é©±åŠ¨å™¨å›åŒ…(PA3 æ¥é©±åŠ¨å™¨ TX) */
+    USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
+    nvic.NVIC_IRQChannel                   = USART2_IRQn;
+    nvic.NVIC_IRQChannelPreemptionPriority = 2;
+    nvic.NVIC_IRQChannelSubPriority        = 2;
+    nvic.NVIC_IRQChannelCmd                = ENABLE;
+    NVIC_Init(&nvic);
+
     USART_Cmd(USART1, ENABLE);
     USART_Cmd(USART2, ENABLE);
     USART_Cmd(USART3, ENABLE);
@@ -255,29 +310,33 @@ static void Uart_InitAll(void)
 
 void USART1_IRQHandler(void)
 {
-    if (USART_GetITStatus(USART1, USART_IT_RXNE) != RESET)
-    {
-        uint8_t  c = (uint8_t)USART_ReceiveData(USART1);
-        if (s_rx_drop != 0u)
-        {
-            /* »º³åÔø¾­Âú¹ı: ¶ªµôÒ»ÇĞÖ±µ½»»ĞĞ, ±£Ö¤²»»á½âÎö°ë½ØÃüÁî */
-            if (c == 0x0Au) { s_rx_drop = 0u; }
-        }
-        else
-        {
-            uint16_t next = (uint16_t)((s_rx_head + 1u) % RXBUF_SIZE);
+    uint16_t sr = USART1->SR;
 
-            if (next != s_rx_tail)
+    if ((sr & (USART_FLAG_RXNE | USART_FLAG_ORE)) != 0u)
+    {
+        uint8_t c = (uint8_t)USART_ReceiveData(USART1);
+        if ((sr & USART_FLAG_RXNE) != 0u)
+        {
+            if (s_rx_drop != 0u)
             {
-                s_rx[s_rx_head] = c;
-                s_rx_head = next;
+                /* ç¼“å†²æ›¾ç»æ»¡è¿‡: ä¸¢æ‰ä¸€åˆ‡ç›´åˆ°æ¢è¡Œ, ä¿è¯ä¸ä¼šè§£æåŠæˆªå‘½ä»¤ */
+                if (c == 0x0Au) { s_rx_drop = 0u; }
             }
             else
             {
-                s_rx_drop = 1u;
+                uint16_t next = (uint16_t)((s_rx_head + 1u) % RXBUF_SIZE);
+
+                if (next != s_rx_tail)
+                {
+                    s_rx[s_rx_head] = c;
+                    s_rx_head = next;
+                }
+                else
+                {
+                    s_rx_drop = 1u;
+                }
             }
         }
-        USART_ClearITPendingBit(USART1, USART_IT_RXNE);
     }
 }
 
@@ -294,19 +353,65 @@ static int16_t Rx_Get(void)
     return (int16_t)c;
 }
 
+/* ---- USART2 æ¥æ”¶: è¯»è½¬å°é©±åŠ¨å™¨å›åŒ… (éœ€æŠŠé©±åŠ¨å™¨ T/A/H(TX) æ¥åˆ° PA3) ---- */
+#define TT_RX_SIZE   96
+static volatile uint8_t s_t2[TT_RX_SIZE];
+static volatile uint8_t s_t2_head = 0u;
+static volatile uint8_t s_t2_tail = 0u;
+
+void USART2_IRQHandler(void)
+{
+    uint16_t sr = USART2->SR;
+
+    if ((sr & (USART_FLAG_RXNE | USART_FLAG_ORE)) != 0u)
+    {
+        uint8_t c = (uint8_t)USART_ReceiveData(USART2);
+        if ((sr & USART_FLAG_RXNE) != 0u)
+        {
+            uint8_t next = (uint8_t)((s_t2_head + 1u) % TT_RX_SIZE);
+            if (next != s_t2_tail)
+            {
+                s_t2[s_t2_head] = c;
+                s_t2_head = next;
+            }
+        }
+    }
+}
+
+static uint8_t PutInt(char *b, uint8_t k, int32_t v)
+{
+    char     tmp[12];
+    uint8_t  n = 0u;
+    uint8_t  i;
+    uint32_t u;
+
+    u = (v < 0) ? (uint32_t)(-(int64_t)v) : (uint32_t)v;
+    do
+    {
+        tmp[n] = (char)('0' + (uint8_t)(u % 10u));
+        u /= 10u;
+        n++;
+    } while ((u != 0u) && (n < 10u));
+
+    if (v < 0) { b[k] = '-'; k++; }
+    for (i = 0u; i < n; i++) { b[k] = tmp[n - 1u - i]; k++; }
+    b[k] = 0;
+    return k;
+}
+
 static void Reply(const char *s)
 {
     Uart_SendBuf(USART1, (const uint8_t *)s, (uint8_t)strlen(s));
 }
 
-/* ========================= 4. PD42S1 Ë½ÓĞĞ­Òé ========================= */
-/*   Ö¡: 0xC5 | µØÖ· | ¹¦ÄÜÂë | Êı¾İ... | Ğ£Ñé | 0x5C                    */
-/*   Ğ£Ñé = (0xC5 + µØÖ· + ¹¦ÄÜÂë + ËùÓĞÊı¾İ) & 0xFF                     */
+/* ========================= 4. PD42S1 ç§æœ‰åè®® ========================= */
+/*   å¸§: 0xC5 | åœ°å€ | åŠŸèƒ½ç  | æ•°æ®... | æ ¡éªŒ | 0x5C                    */
+/*   æ ¡éªŒ = (0xC5 + åœ°å€ + åŠŸèƒ½ç  + æ‰€æœ‰æ•°æ®) & 0xFF                     */
 
 static void Pd42_Frame(USART_TypeDef *u, uint8_t addr, uint8_t func,
                        const uint8_t *d, uint8_t n)
 {
-    uint8_t buf[16];
+    uint8_t buf[32];   /* åŸæ¥ 16: 0x63 å†™ PID æœ‰ 12 å­—èŠ‚æ•°æ®, å¸§é•¿ 17, ä¼šè¶Šç•Œ */
     uint8_t i;
     uint8_t sum = (uint8_t)(0xC5u + addr + func);
 
@@ -325,7 +430,7 @@ static void Pd42_Frame(USART_TypeDef *u, uint8_t addr, uint8_t func,
     Uart_SendBuf(u, buf, (uint8_t)(n + 5u));
 }
 
-/* ÎŞ²ÎÊıÖ¸Áî: Ê¹ÄÜ / Çå¹ÊÕÏ / ½â³ı¶Â×ª / Á¢¼´Í£Ö¹ */
+/* æ— å‚æ•°æŒ‡ä»¤: ä½¿èƒ½ / æ¸…æ•…éšœ / è§£é™¤å µè½¬ / ç«‹å³åœæ­¢ */
 static void Pd42_NoData(USART_TypeDef *u, uint8_t addr, uint8_t func)
 {
     uint8_t d[1];
@@ -336,14 +441,88 @@ static void Pd42_NoData(USART_TypeDef *u, uint8_t addr, uint8_t func)
 }
 
 
-/* Ïà¶ÔÔË¶¯: 0xF3 | ·½Ïò | ¼ÓËÙ¶È | ËÙ¶È(2B,RPM) | Î»ÖÃµ¥Î»(4B,´ó¶Ë) */
+/* å‘ä¸€å¸§ç»™è½¬å°é©±åŠ¨å™¨å¹¶ç­‰å›åŒ…(PDxxS1 ç§æœ‰åè®®).
+ * å›åŒ…: C5 | åœ°å€ | åŠŸèƒ½ç  | data... | CHECKSUM | 5C, data[0] = ç»“æœç (0x01 æˆåŠŸ)
+ * æˆåŠŸè¿”å›æ•°æ®å­—èŠ‚æ•°(å«ç»“æœç ), å¤±è´¥è¿”å› 0. */
+static uint8_t Tt_Query(uint8_t code, const uint8_t *d, uint8_t dn, uint8_t *out, uint8_t maxn)
+{
+    uint8_t  buf[32];
+    uint8_t  n = 0u;
+    uint8_t  c;
+    uint8_t  i;
+    uint8_t  sum;
+    uint32_t t0;
+
+    s_t2_tail = s_t2_head;
+
+    Pd42_Frame(USART2, ADDR_TT, code, (uint8_t *)d, dn);
+
+    t0 = s_ms;
+    while ((s_ms - t0) < 30u)              /* 30ms è¶³å¤Ÿ: å›åŒ…çº¦ 2ms */
+    {
+        if (s_t2_head == s_t2_tail) { continue; }
+
+        c = s_t2[s_t2_tail];
+        s_t2_tail = (uint8_t)((s_t2_tail + 1u) % TT_RX_SIZE);
+
+        if ((n == 0u) && (c != 0xC5u)) { continue; }
+        if (n < (uint8_t)sizeof(buf)) { buf[n] = c; }
+        n++;
+        if ((n >= 6u) && (c == 0x5Cu)) { break; }
+        if (n >= (uint8_t)sizeof(buf)) { return 0u; }
+    }
+
+    if ((n < 6u) || (buf[n - 1u] != 0x5Cu)) { return 0u; }
+    if ((buf[0] != 0xC5u) || (buf[1] != ADDR_TT) || (buf[2] != code)) { return 0u; }
+
+    sum = 0u;
+    for (i = 0u; i < (uint8_t)(n - 2u); i++) { sum = (uint8_t)(sum + buf[i]); }
+    if (sum != buf[n - 2u]) { return 0u; }
+
+    if ((uint8_t)(n - 5u) > maxn) { return 0u; }
+    for (i = 0u; i < (uint8_t)(n - 5u); i++) { out[i] = buf[3u + i]; }
+    return (uint8_t)(n - 5u);
+}
+
+#if 0   /* 0xFA ä½¿èƒ½æ§åˆ¶: é¢æ¿ã€Œä½¿èƒ½è®¾ç½®=ä¿æŒæœ‰æ•ˆã€æŠŠå®ƒé”æ­»äº†, ç°ä¸ç”¨; ä¿ç•™ä½œå‚è€ƒ */
+/* ä½¿èƒ½æ§åˆ¶: 0xFA | 1 å­—èŠ‚ (0x00 = ä½¿èƒ½, 0x01 = å¤±èƒ½/æ¾å¼€)
+ * ä¸Šç”µé»˜è®¤å¤±èƒ½ -> æ‰‹å¯ä»¥éšä¾¿è½¬; ä¸Šä½æœºå¼€å§‹å¤¹å–(MD/è¿åŠ¨)åä½¿èƒ½å¹¶ä¸€ç›´ä¿æŒ. */
+static void Pd42_Enable(USART_TypeDef *u, uint8_t addr, uint8_t on)
+{
+    uint8_t d[1];
+
+    d[0] = (on != 0u) ? 0x00u : 0x01u;
+    Pd42_Frame(u, addr, 0xFAu, d, 1u);
+    DelayMs(4u);
+}
+
+#endif
+
+/* å†™ä½ç½®ç¯ PID: 0x63 | P(4B) | I(4B) | D(4B)   (PDxxS1 æ‰‹å†Œ 5.3.22; ç¤ºä¾‹ P=300 I=30 D=380) */
+static void Pd42_WritePid(USART_TypeDef *u, uint8_t addr,
+                          uint32_t kp, uint32_t ki, uint32_t kd)
+{
+    uint8_t d[12];
+
+    d[0]  = (uint8_t)((kp >> 24) & 0xFFu); d[1]  = (uint8_t)((kp >> 16) & 0xFFu);
+    d[2]  = (uint8_t)((kp >>  8) & 0xFFu); d[3]  = (uint8_t)( kp        & 0xFFu);
+    d[4]  = (uint8_t)((ki >> 24) & 0xFFu); d[5]  = (uint8_t)((ki >> 16) & 0xFFu);
+    d[6]  = (uint8_t)((ki >>  8) & 0xFFu); d[7]  = (uint8_t)( ki        & 0xFFu);
+    d[8]  = (uint8_t)((kd >> 24) & 0xFFu); d[9]  = (uint8_t)((kd >> 16) & 0xFFu);
+    d[10] = (uint8_t)((kd >>  8) & 0xFFu); d[11] = (uint8_t)( kd        & 0xFFu);
+
+    Pd42_Frame(u, addr, 0x63u, d, 12u);
+    DelayMs(4u);
+}
+
+/* ç›¸å¯¹è¿åŠ¨: 0xF3 | æ–¹å‘ | åŠ é€Ÿåº¦ | é€Ÿåº¦(2B,RPM) | ä½ç½®å•ä½(4B,å¤§ç«¯) */
 static void Pd42_MoveRel(USART_TypeDef *u, uint8_t addr, int32_t delta,
                          uint32_t rpm, uint8_t accel)
 {
     uint8_t  d[8];
     uint32_t n = (uint32_t)Abs32(delta);
 
-    d[0] = (delta < 0) ? 1u : 0u;          /* 0=Õı×ª 1=·´×ª */
+    d[0] = (delta < 0) ? 1u : 0u;          /* 0=æ­£è½¬ 1=åè½¬ */
     d[1] = accel;
     d[2] = (uint8_t)((rpm >> 8) & 0xFFu);
     d[3] = (uint8_t)( rpm       & 0xFFu);
@@ -356,17 +535,38 @@ static void Pd42_MoveRel(USART_TypeDef *u, uint8_t addr, int32_t delta,
     DelayMs(4u);
 }
 
-/* ¾ø¶ÔÎ»ÖÃ: 0xF2 | ·½Ïò | ¼ÓËÙ¶È | ËÙ¶È(2B,RPM) | Ä¿±êÎ»ÖÃ(4B,´ó¶Ë)
- * !! Êµ²â: Çı¶¯Æ÷°ÑÎ»ÖÃ×Ö¶Îµ±¡¾ÎŞ·ûºÅ¡¿, Ö»ÄÜ·¢ >= 0 µÄÖµ, ¸ºÊı»á±ä³É 42 ÒÚ -> Ò»Ö±×ª
- *    ËùÒÔ¾ø¶ÔÎ»ÖÃÖ»¸ø"Ö»³¯Õı·½Ïò×ª"µÄ×ªÅÌÓÃ(¼ÆÊıµ¥µ÷µİÔö, ÓÀÔ¶ >= 0);
- *    X/Y ÓĞ¸º°ëÇø(Y ÊÇ -50~+90mm), ±ØĞëÓÃÏà¶ÔÒÆ¶¯¡£ */
+/* å¼€ç¯ç›¸å¯¹ä½ç½®: 0xE2 | æ–¹å‘ | åŠ é€Ÿåº¦ | é€Ÿåº¦(2B,RPM) | ä½ç½®å•ä½(4B,å¤§ç«¯)
+ * å¸§å’Œ 0xF3 ä¸€æ ·, ä½†ã€ä¸åšé—­ç¯ PID çº åã€‘-> è¿åŠ¨è¿‡ç¨‹ä¸­ä¸ä¼šè‡ªæ¿€éœ‡è¡. */
+static void Pd42_MoveRelOpen(USART_TypeDef *u, uint8_t addr, int32_t delta,
+                             uint32_t rpm, uint8_t accel)
+{
+    uint8_t  d[8];
+    uint32_t n = (uint32_t)Abs32(delta);
+
+    d[0] = (delta < 0) ? 1u : 0u;
+    d[1] = accel;
+    d[2] = (uint8_t)((rpm >> 8) & 0xFFu);
+    d[3] = (uint8_t)( rpm       & 0xFFu);
+    d[4] = (uint8_t)((n >> 24) & 0xFFu);
+    d[5] = (uint8_t)((n >> 16) & 0xFFu);
+    d[6] = (uint8_t)((n >>  8) & 0xFFu);
+    d[7] = (uint8_t)( n        & 0xFFu);
+
+    Pd42_Frame(u, addr, 0xE2u, d, 8u);
+    DelayMs(4u);
+}
+
+/* ç»å¯¹ä½ç½®: 0xF2 | æ–¹å‘ | åŠ é€Ÿåº¦ | é€Ÿåº¦(2B,RPM) | ç›®æ ‡ä½ç½®(4B,å¤§ç«¯)
+ * !! å®æµ‹: é©±åŠ¨å™¨æŠŠä½ç½®å­—æ®µå½“ã€æ— ç¬¦å·ã€‘, åªèƒ½å‘ >= 0 çš„å€¼, è´Ÿæ•°ä¼šå˜æˆ 42 äº¿ -> ä¸€ç›´è½¬
+ *    æ‰€ä»¥ç»å¯¹ä½ç½®åªç»™"åªæœæ­£æ–¹å‘è½¬"çš„è½¬ç›˜ç”¨(è®¡æ•°å•è°ƒé€’å¢, æ°¸è¿œ >= 0);
+ *    X/Y æœ‰è´ŸåŠåŒº(Y æ˜¯ -50~+90mm), å¿…é¡»ç”¨ç›¸å¯¹ç§»åŠ¨ã€‚ */
 static void Pd42_MoveAbs(USART_TypeDef *u, uint8_t addr, int32_t pos,
                          uint32_t rpm, uint8_t accel, uint8_t dir)
 {
     uint8_t  d[8];
     uint32_t n;
 
-    if (pos < 0) { return; }           /* ·ÀÓù: ¾ø²»¸øÇı¶¯Æ÷·¢¸ºÊı */
+    if (pos < 0) { return; }           /* é˜²å¾¡: ç»ä¸ç»™é©±åŠ¨å™¨å‘è´Ÿæ•° */
     n = (uint32_t)pos;
 
     d[0] = dir;
@@ -383,7 +583,7 @@ static void Pd42_MoveAbs(USART_TypeDef *u, uint8_t addr, int32_t pos,
 }
 
 
-/* ====================== 5. ×ªÅÌ (´®¿Ú»òÂö³å) ====================== */
+/* ====================== 5. è½¬ç›˜ (ä¸²å£æˆ–è„‰å†²) ====================== */
 
 #if (TURNTABLE_PULSE == 1)
 
@@ -403,7 +603,7 @@ static void TT_Init(void)
     g.GPIO_Pin = GPIO_Pin_0;  g.GPIO_Mode = GPIO_Mode_Out_PP;
     GPIO_Init(GPIOB, &g);
 
-    GPIO_ResetBits(GPIOB, GPIO_Pin_0);      /* EN µÍ = Ê¹ÄÜ */
+    GPIO_ResetBits(GPIOB, GPIO_Pin_0);      /* EN ä½ = ä½¿èƒ½ */
 
     tb.TIM_Prescaler         = 72u - 1u;                       /* 1MHz */
     tb.TIM_Period            = (1000000u / TT_FREQ_HZ) - 1u;
@@ -463,88 +663,31 @@ static void TT_MovePulses(int32_t steps)
 
 #endif
 
-#if (TURNTABLE_PULSE == 1)
-static int32_t s_tt_rem  = 0;      /* ×ªÅÌÓàÊı(Âö³åÄ£Ê½×¨ÓÃ) */
-#endif
-static int32_t s_slot    = 0;      /* µ±Ç°¸ñÎ» 0~5 */
+static int32_t s_slot    = 0;      /* å½“å‰æ ¼ä½ 0~5 */
 
-/* d > 0 Õı×ª d ¸ö 60¡ã, d < 0 ·´×ª; 6 ´ÎÕıºÃÒ»È¦ */
-/* 6 ¸ö¸ñÎ»µÄ¾ø¶ÔÎ»ÖÃ(Î»ÖÃµ¥Î», Ò»È¦ = 51200; 51200/6 = 8533.33, È¡ËÄÉáÎåÈë) */
-static const int32_t kTtSlot[6] = { 0, 8533, 17067, 25600, 34133, 42667 };
-static int32_t s_tt_cnt = 0;        /* Çı¶¯Æ÷¾ø¶ÔÎ»ÖÃ(¼ÇÕË), Óë kTtSlot Í¬Ò»×ø±êÏµ */
-
-/* ÔËĞĞÊ±¿Éµ÷µÄ×ªÅÌ²ÎÊı(Ä¬ÈÏÈ¡ÉÏÃæµÄºê); TP/TG Ö¸Áî¿É¸Ä, ²»ÓÃÖØĞÂÉÕÂ¼ */
+/* d > 0 æ­£è½¬ d ä¸ª 60Â°, d < 0 åè½¬; 6 æ¬¡æ­£å¥½ä¸€åœˆ */
+/* è¿è¡Œæ—¶å¯è°ƒçš„è½¬ç›˜å‚æ•°(é»˜è®¤å–ä¸Šé¢çš„å®); TP/TG æŒ‡ä»¤å¯æ”¹, ä¸ç”¨é‡æ–°çƒ§å½• */
 static uint32_t s_tt_rpm     = TT_RPM;
 static uint32_t s_tt_acc     = TT_ACCEL;
 static int32_t  s_tt_fin_cnt = (int32_t)TT_FIN_CNT;
 static uint32_t s_tt_fin_rpm = TT_FIN_RPM;
 
-/* ×ßµ½µÚ n ¸ñ(¾ø¶ÔÎ»ÖÃ). Á½¶ÎÊ½:
- *   µÚÒ»¶Î: ¿ìËÙ×ßµ½"ÀëÄ¿±ê fin_cnt ¸öÎ»ÖÃµ¥Î»"
- *   µÚ¶ş¶Î: ÂıËÙ(fin_rpm)Ìùµ½Ä¿±ê -> ÖÕµãËÙ¶È¼«µÍ, ¹ı³åºÜĞ¡
- * fin_cnt = 0 ±íÊ¾²»·Ö¶Î(Ò»¶Î×ßÍê). */
-/* ×ªÅÌµÄµÈ´ıÊ±¼ä(ºÁÃë): ÔÈËÙÊ±¼ä + Ğ±ÆÂÊ±¼ä + ÓàÁ¿.
- * Ğ±ÆÂÊ±¼ä°´"×î»µ 0.5 ±¶ÔÈËÙÊ±¼ä, ÉÏÏŞ 1200ms"¹À.
- * ÒòÎªÓÃµÄÊÇ¡¾¾ø¶ÔÎ»ÖÃ¡¿, ¼´Ê¹µÈ¶ÌÁËÌáÇ°·¢ÏÂÒ»Ìõ, Ò²Ö»ÊÇÖØĞÂ¶¨Î»µ½Í¬Ò»Ä¿±ê, ²»»áÅÜÆ«. */
-static uint32_t TT_WaitMs(int32_t cnt, uint32_t rpm)
-{
-    uint32_t t;
-    uint32_t extra;
+static int32_t s_tt_rem  = 0;              /* æ ¼ä½ä½™æ•°: 6 æ ¼ç´¯è®¡æ­£å¥½ä¸€åœˆ(51200), é›¶ç´¯ç§¯è¯¯å·® */
+static int32_t s_tt_abs  = 0;              /* ç»å¯¹ä½ç½®æ¨¡å¼(0xF2)ç´¯è®¡ç›®æ ‡è®¡æ•°(æ’ >= 0) */
+static uint8_t s_tt_mode = TT_MODE_DEFAULT;/* 0=é—­ç¯ç›¸å¯¹0xF3, 1=å¼€ç¯ç›¸å¯¹0xE2, 2=é—­ç¯ç»å¯¹0xF2 */
+static uint8_t s_tt_abs_synced  = 0u;      /* 1 = é©±åŠ¨å™¨ç»å¯¹åæ ‡å·²ä¸ s_tt_abs åŒæ­¥ */
+static uint8_t s_tt_pid_applied = 0u;      /* 1 = æœ¬æ¬¡ä¸Šç”µå·²å†™å…¥è¿‡è½¬ç›˜ PID(é»˜è®¤æˆ–æ‰‹åŠ¨ TPID) */
 
-    t     = MoveMs(cnt, rpm);
-    extra = t / 2u;
-    if (extra > 1200u) { extra = 1200u; }
+#if (TT_BRAKE_NOW == 1)
+static uint8_t  s_tt_braked   = 0u;                /* 1 = å·²å‘ 0xFC åˆ¹è½¦, ä¸‹æ¬¡è½¬ä½å‰å…ˆ 0xFB è§£é™¤ */
+static uint8_t  s_tt_brake_en = 0u;                /* 0 = é»˜è®¤ä¸åˆ°ä½è‡ªåŠ¨ 0xFC åˆ¹è½¦(å®æµ‹å¼€åˆ¹è½¦ä¼šå¼•èµ·å›é€€/ç´¯ç§¯è¯¯å·®); 1 = å¼€å¯ */
+static uint32_t s_tt_brake_ms = TT_BRAKE_MARGIN_MS;/* åˆ°ä½åé¢å¤–åœç¨³ç­‰å¾…(ms), TB æŒ‡ä»¤å¯è°ƒ */
+#endif
 
-    return t + extra + 300u;
-}
 
-/* ×ßµ½µÚ n ¸ñ. ¹æÔò£¨°´»úĞµÒªÇó£ºÖ»³¯Ò»¸ö·½Ïò×ª£¬Ïû³ı·´Ïò¿Õ³Ì²î£©:
- *   1) ÓÀÔ¶¡¾Õı·½Ïò¡¿×ª£ºÄ¿±ê¸ñÔÚµ±Ç°Î»ÖÃ"Ë³Ê±Õë"×î½ü´¦
- *      T+60 -> Õı×ª 1 ¸ñ(60¡ã)
- *      T-60 -> Õı×ª 5 ¸ñ(300¡ã)£¬Ò»´ÎÁ¬Ğø×ßÍê£¬²»ÊÇ·Ö 5 ´Î
- *   2) ÓÃ 0xF2 ¾ø¶ÔÎ»ÖÃ£ºÄ¿±ê = µ±Ç°¼ÇÕË + Î»ÒÆ£¬Î»ÒÆºãÎªÕı -> Ä¿±êÓÀÔ¶ >= 0
- *      £¨Çı¶¯Æ÷°Ñ¾ø¶ÔÎ»ÖÃµ±ÎŞ·ûºÅ£¬¸ºÊı»áÅÜ·É£»ÕâÀï´Ó½á¹¹ÉÏ¶Å¾ø£©
- *   3) Á½¶ÎÊ½£º×îºó fin_cnt ¸ö¼ÆÊıÓÃ fin_rpm ÂıËÙÌùºÏ£¬¼õĞ¡¹ı³å */
-static void TT_GotoSlot(int32_t n)
-{
-    int32_t delta;
-    int32_t target;
-    int32_t fin;
-
-    if ((n < 0) || (n > 5))  { return; }
-    if (n == s_slot)         { return; }
-
-    delta = kTtSlot[n] - kTtSlot[s_slot];
-    if (delta <= 0) { delta += (int32_t)COUNTS_PER_REV; }   /* Ö»ÍùÕı·½Ïò */
-
-    target = s_tt_cnt + delta;
-    if (target < 0) { target = delta; }
-
-    Led_On();
-
-    if ((s_tt_fin_cnt > 0) && (delta > s_tt_fin_cnt))
-    {
-        fin = s_tt_fin_cnt;
-
-        Pd42_MoveAbs(USART2, ADDR_TT, target - fin, s_tt_rpm, (uint8_t)s_tt_acc, 0u);
-        DelayMs(TT_WaitMs(delta - fin, s_tt_rpm));
-
-        Pd42_MoveAbs(USART2, ADDR_TT, target, s_tt_fin_rpm, (uint8_t)s_tt_acc, 0u);
-        DelayMs(TT_WaitMs(fin, s_tt_fin_rpm));
-    }
-    else
-    {
-        Pd42_MoveAbs(USART2, ADDR_TT, target, s_tt_rpm, (uint8_t)s_tt_acc, 0u);
-        DelayMs(TT_WaitMs(delta, s_tt_rpm));
-    }
-
-    Led_Off();
-
-    s_tt_cnt = target;
-    s_slot   = n;
-}
-
-/* d > 0 Õı×ª d ¸ñ, d < 0 ·´×ª d ¸ñ; ×Ô¶¯ÈÆ»Ø 0~5 (Ã¿¸ñ¶¼ÊÇ¾ø¶Ô¶¨Î») */
+/* æŒ‰"æ ¼"ç›¸å¯¹ç§»åŠ¨: d > 0 æ­£è½¬, d < 0 åè½¬; 6 æ ¼æ­£å¥½ä¸€åœˆ.
+ * ç”¨ã€ç›¸å¯¹ä½ç½®ã€‘è€Œä¸æ˜¯ç»å¯¹ä½ç½®: æ­£åè½¬éƒ½å¯ä»¥, ä¸ç”¨æ‹…å¿ƒç»å¯¹åæ ‡å˜è´Ÿ.
+ * ä½™æ•°æ»šåŠ¨: æ¯æ ¼ 51200/6 = 8533.33, å…ˆä¹˜åé™¤å†æ»šåŠ¨ä½™æ•°, èµ° 6 æ ¼ç´¯è®¡æ­£å¥½ 51200. */
 static void TT_MoveSlots(int32_t d)
 {
 #if (TURNTABLE_PULSE == 1)
@@ -564,49 +707,162 @@ static void TT_MoveSlots(int32_t d)
     s_slot = (s_slot + d) % 6;
     if (s_slot < 0) { s_slot += 6; }
 #else
-    int32_t ns;
+    int32_t  num;
+    int32_t  step;
+    int32_t  eff_d;
+    int32_t  target;
+    uint32_t ms;
+
+    (void)s_tt_fin_cnt;      /* ä¸¤æ®µå¼å·²åœç”¨, å‚æ•°ä¿ç•™ç»™ TG æŒ‡ä»¤å†™å…¥ */
+    (void)s_tt_fin_rpm;
 
     if (d == 0) { return; }
 
-    ns = s_slot + d;
-    while (ns < 0) { ns += 6; }
-    while (ns > 5) { ns -= 6; }
-    TT_GotoSlot(ns);
+    /* ç»å¯¹ä½ç½®æ¨¡å¼(0xF2)åªæœæ­£æ–¹å‘é€’å¢, é˜²æ­¢ç»™é©±åŠ¨å™¨å‘è´Ÿæ•°è·‘é£, ä¸”æ¶ˆé™¤ç´¯ç§¯è¯¯å·® */
+    eff_d = d;
+    if (s_tt_mode == 2u)
+    {
+        eff_d = eff_d % 6;
+        if (eff_d < 0) { eff_d += 6; }
+        if (eff_d == 0) { return; }
+    }
+
+    Led_On();
+
+#if (TT_BRAKE_NOW == 1)
+    if (s_tt_braked != 0u)
+    {
+        Pd42_NoData(USART2, ADDR_TT, 0xFBu);   /* è§£é™¤ä¸Šä¸€æ¬¡çš„åˆ¹è½¦ */
+        s_tt_braked = 0u;
+    }
+#endif
+
+#if (TT_PID_INIT_EN == 1)
+    if (s_tt_pid_applied == 0u)
+    {
+        Pd42_WritePid(USART2, ADDR_TT,
+                      (uint32_t)TT_PID_INIT_P,
+                      (uint32_t)TT_PID_INIT_I,
+                      (uint32_t)TT_PID_INIT_D);
+        DelayMs(10u);
+        s_tt_pid_applied = 1u;
+    }
+#endif
+
+    if ((s_tt_mode == 2u) && (s_tt_abs_synced == 0u))
+    {
+        Pd42_NoData(USART2, ADDR_TT, 0xF8u);   /* é¦–æ¬¡ç»å¯¹å®šä½å‰å…ˆåŒæ­¥æ¸…é›¶é©±åŠ¨å™¨å½“å‰ä½ç½®, é˜²é‡å¯ä¸åŒæ­¥è·‘é£ */
+        DelayMs(10u);
+        s_tt_abs = 0;
+        s_tt_rem = 0;
+        s_tt_abs_synced = 1u;
+    }
+
+    num  = s_tt_rem + eff_d * (int32_t)COUNTS_PER_REV;
+    step = (num >= 0) ? ((num + 3) / 6) : ((num - 3) / 6);
+    s_tt_rem = num - step * 6;
+
+    if (step == 0) { Led_Off(); return; }
+
+    /* ç­‰å¾…æ—¶é—´å…ˆç®—å¥½(ä¸²å£å‘å¸§ä¹Ÿè¦å æ—¶é—´, å¦åˆ™ä¼šåˆ¹æ—©); ä¸ä¸ X/Y çš„ WK è€¦åˆ */
+#if (TT_BRAKE_NOW == 1)
+    ms = f1_move_ms(step, s_tt_rpm, (uint8_t)s_tt_acc, RAMP_SCALE_DEFAULT, COUNTS_PER_REV) + s_tt_brake_ms;
+#else
+    ms = f1_move_ms(step, s_tt_rpm, (uint8_t)s_tt_acc, RAMP_SCALE_DEFAULT, COUNTS_PER_REV) + TT_BRAKE_MARGIN_MS;
+#endif
+
+    if (s_tt_mode == 2u)
+    {
+        target = s_tt_abs + step;
+        if (target < 0) { target = step; }     /* ç»å¯¹å®‰å…¨å…œåº•: ç»ä¸å‘è´Ÿæ•° */
+        Pd42_MoveAbs(USART2, ADDR_TT, target, s_tt_rpm, (uint8_t)s_tt_acc, 0u);  /* 0xF2 ç»å¯¹é—­ç¯ */
+        s_tt_abs = target;
+    }
+    else if (s_tt_mode == 1u)
+    {
+        Pd42_MoveRelOpen(USART2, ADDR_TT, step, s_tt_rpm, (uint8_t)s_tt_acc);    /* 0xE2 å¼€ç¯ */
+    }
+    else
+    {
+        Pd42_MoveRel(USART2, ADDR_TT, step, s_tt_rpm, (uint8_t)s_tt_acc);        /* 0xF3 ç›¸å¯¹é—­ç¯ */
+    }
+
+    DelayMs(ms);
+
+#if (TT_BRAKE_NOW == 1)
+    if (s_tt_brake_en != 0u)
+    {
+        Pd42_NoData(USART2, ADDR_TT, 0xFCu);       /* åˆ°ä½åˆ¹è½¦(å±å¹•æ˜¾ç¤ºåˆ¹è½¦, æŠ±æ­», ä¸è‡ªæ¿€) */
+        s_tt_braked = 1u;
+    }
+#endif
+
+    Led_Off();
+
+    s_slot = (s_slot + eff_d) % 6;
+    if (s_slot < 0) { s_slot += 6; }
 #endif
 }
 
-/* ============ 5b. ÈıÂ·¶æ»ú (PCA9685, I2C: PB6=SCL / PB7=SDA) ============ */
-/* ĞÅºÅÊä³ö: PCA9685 µÄ CH0 / CH1 / CH2 (ÓÉ I2C Ğ´¼Ä´æÆ÷²úÉúÂö³å, ²»Õ¼¶¨Ê±Æ÷)
- *   CH0 = ÉÏ²ãĞı×ª    CH1 = ÖĞ¼äÉı½µ    CH2 = ÏÂ²ã¼Ğ×¦
- * Ô­ TIM3(PA6/PA7/PB0) ÒÑÊÍ·Å, Òı½Å¿Õ³öÀ´ÁË
+/* èµ°åˆ°ç¬¬ n æ ¼: ç›¸å¯¹æ¨¡å¼èµ°å°±è¿‘æ–¹å‘(<=3 æ ¼); ç»å¯¹æ¨¡å¼(0xF2)å•å‘æ­£è½¬(1..5 æ ¼), é›¶ç´¯ç§¯è¯¯å·® */
+static void TT_GotoSlot(int32_t n)
+{
+    int32_t d;
+
+    if ((n < 0) || (n > 5)) { return; }
+    if (n == s_slot)        { return; }
+
+    d = n - s_slot;
+    if (s_tt_mode == 2u)
+    {
+        if (d <= 0) { d += 6; }
+    }
+    else
+    {
+        if (d >  3) { d -= 6; }
+        if (d < -3) { d += 6; }
+    }
+
+    TT_MoveSlots(d);
+}
+
+/* ============ 5b. ä¸‰è·¯èˆµæœº (PCA9685, I2C: PB6=SCL / PB7=SDA) ============ */
+/* ä¿¡å·è¾“å‡º: PCA9685 çš„ CH0 / CH1 / CH2 (ç”± I2C å†™å¯„å­˜å™¨äº§ç”Ÿè„‰å†², ä¸å å®šæ—¶å™¨)
+ *   CH0 = ä¸Šå±‚æ—‹è½¬    CH1 = ä¸­é—´å‡é™    CH2 = ä¸‹å±‚å¤¹çˆª
+ * åŸ TIM3(PA6/PA7/PB0) å·²é‡Šæ”¾, å¼•è„šç©ºå‡ºæ¥äº†
  *
- * æ ‡å‡†èˆªæ¨¡èˆµæœºçš„å®šä¹?å”¯ä¸€å¯ä¿¡çš„çº¦å®?:
- *   å¸§å‘¨æœ?20ms (50Hz), æ¯å¸§ä¸€ä¸?500~2500us çš„æ­£è„‰å†², é«˜ç”µå¹³å®½åº¦å†³å®šæŒ‡ä»? *   180Â° å®šä½èˆµæœº : è„‰å®½ -> è§’åº¦    1000usâ‰?Â°, 1500usâ‰?0Â°, 2000usâ‰?80Â°
- *   360Â° è¿ç»­æ—‹è½¬ : è„‰å®½ -> è½¬é€?æ–¹å‘  1500usâ‰ˆåœæ­? ç¦?1500 è¶Šè¿œè¶Šå¿«, è¿?1500 æ¢å‘
- *                   å®ƒä¸æ˜¯å®šä½å™¨ä»? ç»?è§’åº¦"æ²¡æœ‰æ„ä¹‰, åªèƒ½ç»?é€Ÿåº¦"
- *   è„‰å®½ 0        : è¯¥è·¯ä¸å‘è„‰å†² -> èˆµæœºæ”¶ä¸åˆ°ä¿¡å?-> çº¿åœˆä¸å‡ºåŠ? *
- * æœ¬æ¨¡å—åªå?è„‰å®½ -> å¼•è„š"ä¸€ä»¶äº‹ã€?60Â° çš„çœŸå®åœæ­¢ç‚¹(å¾ˆå¤šé¢—ä¸æ˜¯å‡† 1500)ã€? * æ­»åŒºã€é€Ÿåº¦æ¡£ã€?80Â° çš„è§’åº¦æ¢ç®? å…¨éƒ¨åœ¨ç›¸æœºç«¯ç®? æ‰€ä»¥è°ƒå‚ä¸ç”¨å†çƒ?STM32ã€? * æ³¨æ„: ç”¨èˆµæœºæ—¶ TURNTABLE_PULSE å¿…é¡»æ˜?0, å¦åˆ™ TIM3 è¢«è½¬ç›˜è„‰å†²å ç”?*/
+ * æ ‡å‡†èˆªæ¨¡èˆµæœºçš„å®šä¹‰(å”¯ä¸€å¯ä¿¡çš„çº¦å®š):
+ *   å¸§å‘¨æœŸ 20ms (50Hz), æ¯å¸§ä¸€ä¸ª 500~2500us çš„æ­£è„‰å†², é«˜ç”µå¹³å®½åº¦å†³å®šæŒ‡ä»¤
+ *   180Â° å®šä½èˆµæœº : è„‰å®½ -> è§’åº¦    1000usâ‰ˆ0Â°, 1500usâ‰ˆ90Â°, 2000usâ‰ˆ180Â°
+ *   360Â° è¿ç»­æ—‹è½¬ : è„‰å®½ -> è½¬é€Ÿ/æ–¹å‘  1500usâ‰ˆåœæ­¢, ç¦» 1500 è¶Šè¿œè¶Šå¿«, è¿‡ 1500 æ¢å‘
+ *                   å®ƒä¸æ˜¯å®šä½å™¨ä»¶, ç»™"è§’åº¦"æ²¡æœ‰æ„ä¹‰, åªèƒ½ç»™"é€Ÿåº¦"
+ *   è„‰å®½ 0        : è¯¥è·¯ä¸å‘è„‰å†² -> èˆµæœºæ”¶ä¸åˆ°ä¿¡å· -> çº¿åœˆä¸å‡ºåŠ›
+ *
+ * æœ¬æ¨¡å—åªåš"è„‰å®½ -> å¼•è„š"ä¸€ä»¶äº‹; 360Â° çš„çœŸå®åœæ­¢ç‚¹(å¾ˆå¤šé¢—ä¸æ˜¯å‡† 1500)ã€
+ * æ­»åŒºã€é€Ÿåº¦æ¡£ã€180Â° çš„è§’åº¦æ¢ç®—, å…¨éƒ¨åœ¨ç›¸æœºç«¯åš, æ‰€ä»¥è°ƒå‚ä¸ç”¨å†çƒ§ STM32ã€‚
+ * æ³¨æ„: ç”¨èˆµæœºæ—¶ TURNTABLE_PULSE å¿…é¡»ä¸º 0, å¦åˆ™ TIM3 è¢«è½¬ç›˜è„‰å†²å ç”¨ */
 
 #define SV_N        3u
 #define SV_MIN_US   500u
 #define SV_MAX_US   2500u
-#define SV_SLEW     2u          /* æ–œå¡: æ¯æ¯«ç§’æœ€å¤šæ”¹ 2us (=2000us/s) */
+#define SV_SLEW     2u          /* ä¸‹è½åŠå¤¹çˆªæ–œå¡: 2us/ms (~0.3s) */
+#define SV_SLEW_UP  1u          /* æŠ¬å‡äº¤æ›¿ 1/2us/ms = 1.5us/ms (~0.4s, å…¼é¡¾é€Ÿåº¦ä¸é˜²æ‰å‹) */
 
-/* ÉÏµçÊ±¸ø CH2(Éı½µ 180¡ã ¶æ»ú) µÄ±£³ÖÂö¿í: 180¡ã ¶æ»úÃ»ÓĞÂö³å²»³öÁ¦, Éı½µ±Û»áµô;
- * CH1/CH3 ÉÏµçÈÔ²»·¢Âö³å. ÈôÄãµÄÉı½µÖĞÎ»²»ÔÚ 1500, ¸ÄÕâ¸öÊı */
+/* ä¸Šç”µæ—¶ç»™ CH2(å‡é™ 180Â° èˆµæœº) çš„ä¿æŒè„‰å®½: 180Â° èˆµæœºæ²¡æœ‰è„‰å†²ä¸å‡ºåŠ›, å‡é™è‡‚ä¼šæ‰;
+ * CH1/CH3 ä¸Šç”µä»ä¸å‘è„‰å†². è‹¥ä½ çš„å‡é™ä¸­ä½ä¸åœ¨ 1500, æ”¹è¿™ä¸ªæ•° */
 #define SV_BOOT_US2 1500u
 
-static uint16_t s_sv_cur[SV_N]; /* å½“å‰å®é™…è¾“å‡º(us), 0 = æ— è„‰å†?*/
-static uint16_t s_sv_tgt[SV_N]; /* ç›®æ ‡è¾“å‡º(us),   0 = æ— è„‰å†?*/
+static volatile uint16_t s_sv_cur[SV_N]; /* å½“å‰å®é™…è¾“å‡º(us), 0 = æ— è„‰å†² */
+static volatile uint16_t s_sv_tgt[SV_N]; /* ç›®æ ‡è¾“å‡º(us),   0 = æ— è„‰å†² */
 
-/* ---- Èí¼ş I2C (PB6=SCL, PB7=SDA, ¿ªÂ©Êä³ö) ---- */
+/* ---- è½¯ä»¶ I2C (PB6=SCL, PB7=SDA, å¼€æ¼è¾“å‡º) ---- */
 #define I2C_PORT      GPIOB
 #define I2C_SCL_PIN   GPIO_Pin_6
 #define I2C_SDA_PIN   GPIO_Pin_7
-#define PCA_ADDR      0x40u          /* PCA9685 Ä¬ÈÏµØÖ· */
+#define PCA_ADDR      0x40u          /* PCA9685 é»˜è®¤åœ°å€ */
 
-/* I2C ÊÇ"Ö÷Ñ­»· + 1ms ¶¨Ê±ÖĞ¶Ï"Á½´¦¶¼»áÓÃµÄ¹²Ïí×ÜÏß, ±ØĞë»¥³â:
- * Ö÷Ñ­»·×ö´«ÊäÊ±ÁÙÊ±¹Øµô TIM4 ÖĞ¶Ï, ·ñÔòÖĞ¶ÏÀïµÄ¶æ»úË¢ĞÂ»á°ÑÖ¡²å½øÀ´ -> ´®Ö¡ */
+/* I2C æ˜¯"ä¸»å¾ªç¯ + 1ms å®šæ—¶ä¸­æ–­"ä¸¤å¤„éƒ½ä¼šç”¨çš„å…±äº«æ€»çº¿, å¿…é¡»äº’æ–¥:
+ * ä¸»å¾ªç¯åšä¼ è¾“æ—¶ä¸´æ—¶å…³æ‰ TIM4 ä¸­æ–­, å¦åˆ™ä¸­æ–­é‡Œçš„èˆµæœºåˆ·æ–°ä¼šæŠŠå¸§æ’è¿›æ¥ -> ä¸²å¸§ */
 static void I2C_Lock(void)
 {
     TIM_ITConfig(TIM4, TIM_IT_Update, DISABLE);
@@ -668,7 +924,7 @@ static void I2C_Stop(void)
     I2C_Sda(1u); I2C_Delay();
 }
 
-/* ·µ»Ø 0 = ÊÕµ½Ó¦´ğ */
+/* è¿”å› 0 = æ”¶åˆ°åº”ç­” */
 static uint8_t I2C_WriteByte(uint8_t b)
 {
     uint8_t i;
@@ -706,7 +962,7 @@ static uint8_t I2C_ReadByte(uint8_t ack)
         I2C_Scl(0u);
     }
 
-    I2C_Sda((ack != 0u) ? 0u : 1u);     /* 0 = Ó¦´ğ(»¹Òª¼ÌĞø¶Á) */
+    I2C_Sda((ack != 0u) ? 0u : 1u);     /* 0 = åº”ç­”(è¿˜è¦ç»§ç»­è¯») */
     I2C_Delay(); I2C_Scl(1u); I2C_Delay();
     I2C_Scl(0u); I2C_Delay();
     I2C_Sda(1u);
@@ -725,7 +981,7 @@ static void Pca_Write(uint8_t reg, uint8_t val)
     I2C_Unlock();
 }
 
-/* ¶ÁÒ»¸ö¼Ä´æÆ÷; ·µ»Ø 0 ±íÊ¾Ã»ÓĞÓ¦´ğ(Ã»½Ó°å×Ó/Ïß´í/µØÖ·´í) */
+/* è¯»ä¸€ä¸ªå¯„å­˜å™¨; è¿”å› 0 è¡¨ç¤ºæ²¡æœ‰åº”ç­”(æ²¡æ¥æ¿å­/çº¿é”™/åœ°å€é”™) */
 static uint8_t Pca_Read(uint8_t reg, uint8_t *out)
 {
     uint8_t ok = 0u;
@@ -748,9 +1004,9 @@ static uint8_t Pca_Read(uint8_t reg, uint8_t *out)
     return ok;
 }
 
-/* Ò»Â·Êä³ö: us=0 ±íÊ¾¹ØµôÕâÒ»Â·Âö³å(PCA9685 µÄ FULL-OFF Î»)
- * Ò»´ÎÊÂÎñĞ´ 4 ¸ö¼Ä´æÆ÷(¿¿ MODE1 µÄ×Ô¶¯µİÔö), ±È 4 ´ÎÊÂÎñ¿ì 4 ±¶ */
-static uint32_t s_pca_scale = 1067u;   /* Âö¿í±ÈÀıĞ£×¼(Ç§·Ö±È): Êµ²â°å×ÓÖÜÆÚ 18.75ms -> ĞèÒª x1.067 */
+/* ä¸€è·¯è¾“å‡º: us=0 è¡¨ç¤ºå…³æ‰è¿™ä¸€è·¯è„‰å†²(PCA9685 çš„ FULL-OFF ä½)
+ * ä¸€æ¬¡äº‹åŠ¡å†™ 4 ä¸ªå¯„å­˜å™¨(é  MODE1 çš„è‡ªåŠ¨é€’å¢), æ¯” 4 æ¬¡äº‹åŠ¡å¿« 4 å€ */
+static uint32_t s_pca_scale = 1067u;   /* è„‰å®½æ¯”ä¾‹æ ¡å‡†(åƒåˆ†æ¯”): å®æµ‹æ¿å­å‘¨æœŸ 18.75ms -> éœ€è¦ x1.067 */
 
 static void Pca_SetUs(uint8_t ch, uint16_t us)
 {
@@ -787,15 +1043,15 @@ static void Pca_SetUs(uint8_t ch, uint16_t us)
     I2C_Unlock();
 }
 
-/* PCA9685 ³õÊ¼»¯: 50Hz, ×Ô¶¯µİÔö, »½ĞÑ */
+/* PCA9685 åˆå§‹åŒ–: 50Hz, è‡ªåŠ¨é€’å¢, å”¤é†’ */
 static void Pca_Init(void)
 {
     I2C_InitPins();
 
-    Pca_Write(0x00u, 0x10u);           /* MODE1: SLEEP=1 (Ğ´Ô¤·ÖÆµÇ°±ØĞëË¯) */
+    Pca_Write(0x00u, 0x10u);           /* MODE1: SLEEP=1 (å†™é¢„åˆ†é¢‘å‰å¿…é¡»ç¡) */
     Pca_Write(0xFEu, 121u);            /* PRE_SCALE: 25MHz/(4096x50)-1 = 121 -> 50Hz */
-    Pca_Write(0x00u, 0x20u);           /* MODE1: AI=1, »½ĞÑ */
-    DelayMs(3u);                       /* µÈÄÚ²¿Õñµ´Æ÷ÎÈ¶¨(>500us) */
+    Pca_Write(0x00u, 0x20u);           /* MODE1: AI=1, å”¤é†’ */
+    DelayMs(3u);                       /* ç­‰å†…éƒ¨æŒ¯è¡å™¨ç¨³å®š(>500us) */
 }
 
 static void Sv_Write(uint8_t ch, uint16_t us)
@@ -816,8 +1072,8 @@ static void Servo_Init(void)
         s_sv_tgt[ch] = 0u;
     }
 
-    /* ÉÏµçÄ¬ÈÏ: CH1(Ğı×ª)/CH3(¼Ğ×¦) ²»·¢Âö³å; CH2(Éı½µ 180¡ã) Á¢¿Ì¸ø±£³ÖÎ»,
-     * ·ñÔòÉı½µ¶æ»úÎŞÂö³å²»³öÁ¦, »úĞµ±Û»áµôÏÂÀ´ */
+    /* ä¸Šç”µé»˜è®¤: CH1(æ—‹è½¬)/CH3(å¤¹çˆª) ä¸å‘è„‰å†²; CH2(å‡é™ 180Â°) ç«‹åˆ»ç»™ä¿æŒä½,
+     * å¦åˆ™å‡é™èˆµæœºæ— è„‰å†²ä¸å‡ºåŠ›, æœºæ¢°è‡‚ä¼šæ‰ä¸‹æ¥ */
     s_sv_cur[1] = SV_BOOT_US2;
     s_sv_tgt[1] = SV_BOOT_US2;
 
@@ -827,7 +1083,7 @@ static void Servo_Init(void)
     }
 }
 
-/* è®¾æŸä¸€è·¯çš„ç›®æ ‡è„‰å®½; us == 0 è¡¨ç¤ºå…³æ‰è¿™ä¸€è·¯è„‰å†?*/
+/* è®¾æŸä¸€è·¯çš„ç›®æ ‡è„‰å®½; us == 0 è¡¨ç¤ºå…³æ‰è¿™ä¸€è·¯è„‰å†² */
 static void Sv_Set(uint8_t ch, uint16_t us)
 {
     if (ch >= SV_N) { return; }
@@ -839,10 +1095,10 @@ static void Sv_Set(uint8_t ch, uint16_t us)
     }
 
     s_sv_tgt[ch] = us;
-    if (us == 0u) { Sv_Write(ch, 0u); }     /* å…³è„‰å†²ç«‹å³ç”Ÿæ•?*/
+    if (us == 0u) { Sv_Write(ch, 0u); }     /* å…³è„‰å†²ç«‹å³ç”Ÿæ•ˆ */
 }
 
-/* æ¯?1ms ç”?TIM4 ä¸­æ–­è°ƒç”¨: è¾“å‡ºæŒ?SV_SLEW é€¼è¿‘ç›®æ ‡, é¿å…èˆµæœºçŒ›è·³æŠ½åŠ¨ */
+/* æ¯ 1ms ç”± TIM4 ä¸­æ–­è°ƒç”¨: è¾“å‡ºæŒ‰ SV_SLEW é€¼è¿‘ç›®æ ‡, é¿å…èˆµæœºçŒ›è·³æŠ½åŠ¨ */
 void Sv_Tick(void)
 {
     uint8_t ch;
@@ -851,6 +1107,7 @@ void Sv_Tick(void)
     {
         uint16_t cur = s_sv_cur[ch];
         uint16_t tgt = s_sv_tgt[ch];
+        uint16_t step;
 
         if (cur == tgt) { continue; }
         if (tgt == 0u)  { Sv_Write(ch, 0u); continue; }
@@ -858,7 +1115,9 @@ void Sv_Tick(void)
 
         if (tgt > cur)
         {
-            cur = (uint16_t)(cur + SV_SLEW);
+            /* å‡é™(ch==1)å‘ä¸ŠæŠ¬å‡å–å¹³å‡ 1.5us/ms (0.4s), å…¶ä½™å– 2us/ms (0.3s) */
+            step = (ch == 1u) ? (((s_ms & 1u) != 0u) ? (uint16_t)SV_SLEW : (uint16_t)SV_SLEW_UP) : (uint16_t)SV_SLEW;
+            cur = (uint16_t)(cur + step);
             if (cur > tgt) { cur = tgt; }
         }
         else
@@ -870,7 +1129,7 @@ void Sv_Tick(void)
     }
 }
 
-/* å›?"SV,<ch1>,<ch2>,<ch3>": ä¸‰è·¯å½“å‰å®é™…è¾“å‡ºè„‰å®½(0 = æ— è„‰å†? */
+/* å› "SV,<ch1>,<ch2>,<ch3>": ä¸‰è·¯å½“å‰å®é™…è¾“å‡ºè„‰å®½(0 = æ— è„‰å†²) */
 static void ReplySv(void)
 {
     char    buf[32];
@@ -892,49 +1151,50 @@ static void ReplySv(void)
     buf[i]   = 0;
     Reply(buf);
 }
-/* ============================ 6. ÔË¶¯¿ØÖÆ ============================ */
+/* ============================ 6. è¿åŠ¨æ§åˆ¶ ============================ */
 
-static int32_t s_x_cnt = 0;        /* X Î»ÖÃ(Çı¶¯Æ÷¼ÆÊı) */
-static int32_t s_y_cnt = 0;        /* Y Î»ÖÃ(Çı¶¯Æ÷¼ÆÊı) */
-static uint8_t  s_jog = 0u;        /* Á¬¶¯: 0=Í£ 1=X+ 2=X- 3=Y+ 4=Y- */
-static uint32_t s_jog_t0 = 0u;     /* Á¬¶¯¿ªÊ¼Ê±¿Ì(ms) */
-static int32_t  s_jog_c0 = 0;      /* Á¬¶¯Æğµã(¼ÆÊı) */
-static int32_t  s_jog_dist = 0;    /* ±¾´ÎÁ¬¶¯¾àÀë(¼ÆÊı, ÕıÊı) */
-static int32_t  s_jog_cps = 0;     /* Ã¿Ãë×ß¶àÉÙ¼ÆÊı(ÓÃÓÚ¹ÀËã) */
+static int32_t s_x_cnt = 0;        /* X ä½ç½®(é©±åŠ¨å™¨è®¡æ•°) */
+static int32_t s_y_cnt = 0;        /* Y ä½ç½®(é©±åŠ¨å™¨è®¡æ•°) */
+static F1Jog    s_jog;             /* è¿åŠ¨çŠ¶æ€(åˆ†æ®µ), è§ f103_logic.h */
 
 static void JogStop(void);
-static uint8_t s_lim = 1u;         /* 1=ÈíÏŞÎ» ON(ÓÃÏÂÃæµÄ·ÖÖá·¶Î§) 0=OFF(+-LIM_FREE) */
+static void JogAbort(void);
+static uint8_t s_lim = 1u;         /* 1=è½¯é™ä½ ON(ç”¨ä¸‹é¢çš„åˆ†è½´èŒƒå›´) 0=OFF(+-LIM_FREE) */
 
-/* ·ÖÖáÈíÏŞÎ», µ¥Î» 0.1mm, ÔÊĞí¸ºÖµ; ÔËĞĞÊ±¿ÉÓÃ SL Ö¸Áî¸Ä:
- *   SL,<xlo>,<xhi>,<ylo>,<yhi>     Àı: SL,0,250,-100,100 */
-static int32_t s_xlo10 = 0;         /* X ÏÂÏŞ 0mm */
-static int32_t s_xhi10 = 1930;      /* X ÉÏÏŞ 193.0mm (Êµ²â 0~193mm) */
-static int32_t s_ylo10 = -500;      /* Y ÏÂÏŞ -50.0mm (Êµ²â -5cm) */
-static int32_t s_yhi10 = 900;       /* Y ÉÏÏŞ +90.0mm (Êµ²â +9cm) */
+/* åˆ†è½´è½¯é™ä½, å•ä½ 0.1mm, å…è®¸è´Ÿå€¼; è¿è¡Œæ—¶å¯ç”¨ SL æŒ‡ä»¤æ”¹:
+ *   SL,<xlo>,<xhi>,<ylo>,<yhi>     ä¾‹: SL,0,250,-100,100 */
+static int32_t s_xlo10 = 0;         /* X ä¸‹é™ 0mm */
+static int32_t s_xhi10 = 1930;      /* X ä¸Šé™ 193.0mm (å®æµ‹ 0~193mm) */
+static int32_t s_ylo10 = -500;      /* Y ä¸‹é™ -50.0mm (å®æµ‹ -5cm) */
+static int32_t s_yhi10 = 900;       /* Y ä¸Šé™ +90.0mm (å®æµ‹ +9cm) */
 
-/* ÈíÏŞÎ»ÉÏÏÂ½ç(µ¥Î»: Çı¶¯Æ÷¼ÆÊı) */
+/* è½¯é™ä½ä¸Šä¸‹ç•Œ(å•ä½: é©±åŠ¨å™¨è®¡æ•°) */
 static int32_t LimXLo(void) { return s_lim ? (s_xlo10 * CNT_PER_MM10_X) : (-LIM_FREE_10 * CNT_PER_MM10_X); }
 static int32_t LimXHi(void) { return s_lim ? (s_xhi10 * CNT_PER_MM10_X) : ( LIM_FREE_10 * CNT_PER_MM10_X); }
 static int32_t LimYLo(void) { return s_lim ? (s_ylo10 * CNT_PER_MM10_Y) : (-LIM_FREE_10 * CNT_PER_MM10_Y); }
 static int32_t LimYHi(void) { return s_lim ? (s_yhi10 * CNT_PER_MM10_Y) : ( LIM_FREE_10 * CNT_PER_MM10_Y); }
 
-static uint8_t s_auto = 0u;        /* 0=ÊÖ¶¯ 1=×Ô¶¯ */
+static uint8_t s_auto = 0u;        /* 0=æ‰‹åŠ¨(ä¸Šç”µå°±å¯ç”¨, é¥æ§å™¨ä¸ç”¨å…ˆå‘ MD); 1=è‡ªåŠ¨ç­‰å¾… */
+static uint8_t s_ever_cmd = 0u;     /* 1 = ä¸Šç”µåæ”¶åˆ°è¿‡è‡³å°‘ä¸€æ¡åˆæ³•æŒ‡ä»¤(è¶…æ—¶ä¿æŠ¤åªåœ¨æ”¶è¿‡æŒ‡ä»¤åæ‰ç”Ÿæ•ˆ, é¿å…ä¸Šç”µ 3 ç§’å°±å‘ 0xFC å¼•èµ·æ¬ å‹) */
 static uint8_t s_estop = 0u;
-static uint8_t s_link_lost = 0u;       /* ¼±Í£Ëø´æ */
+static uint8_t s_link_lost = 0u;       /* æ€¥åœé”å­˜ */
 
 static void StopAll(void)
 {
-    JogStop();
+    JogAbort();
     Pd42_NoData(USART2, ADDR_X,  0xFCu);
     Pd42_NoData(USART3, ADDR_Y,  0xFCu);
 #if (TURNTABLE_PULSE == 0)
     Pd42_NoData(USART2, ADDR_TT, 0xFCu);
+#if (TT_BRAKE_NOW == 1)
+    s_tt_braked = 1u;
+#endif
 #else
     TIM_Cmd(TIM3, DISABLE);
 #endif
 }
 
-/* °´"Çı¶¯Æ÷¼ÆÊı"×ß XY, Ö¸¶¨ËÙ¶È/¼Ó¼õËÙ, ×èÈûµ½×ßÍê */
+/* æŒ‰"é©±åŠ¨å™¨è®¡æ•°"èµ° XY, æŒ‡å®šé€Ÿåº¦/åŠ å‡é€Ÿ: X/Y åŒæ—¶è”åŠ¨åˆ°ä½(å¸¦å¾®é”™å³°å¯åŠ¨) */
 static void XY_MoveCntS(int32_t cx, int32_t cy, uint32_t rpm, uint8_t accel)
 {
     uint32_t tx = 0u;
@@ -943,12 +1203,17 @@ static void XY_MoveCntS(int32_t cx, int32_t cy, uint32_t rpm, uint8_t accel)
 
     if (cx != 0)
     {
-        tx = MoveMs(cx, rpm);
+        tx = XyWaitMs(cx, rpm, accel);
         Pd42_MoveRel(USART2, ADDR_X, cx, rpm, accel);
+        if (cy != 0)
+        {
+            DelayMs(XY_STAGGER_MS);
+            tx = (tx > XY_STAGGER_MS) ? (tx - XY_STAGGER_MS) : 0u;
+        }
     }
     if (cy != 0)
     {
-        ty = MoveMs(cy, rpm);
+        ty = XyWaitMs(cy, rpm, accel);
         Pd42_MoveRel(USART3, ADDR_Y, cy, rpm, accel);
     }
 
@@ -961,65 +1226,71 @@ static void XY_MoveCntS(int32_t cx, int32_t cy, uint32_t rpm, uint8_t accel)
     }
 }
 
-/* Ä¬ÈÏËÙ¶È°æ±¾ */
+/* é»˜è®¤é€Ÿåº¦ç‰ˆæœ¬ */
 static void XY_MoveCnt(int32_t cx, int32_t cy)
 {
     XY_MoveCntS(cx, cy, XY_RPM, (uint8_t)XY_ACCEL);
 }
 
-/* Á¬¶¯: Ò»´Î³¤×ß, ÕâÀïÖ»¸ºÔğ×ßÍêºó¸üĞÂ¼ÇÕË */
+/* è¿åŠ¨çš„è®°è´¦åŒæ­¥åˆ° s_x_cnt / s_y_cnt */
+static void JogSync(void)
+{
+    if (s_jog.axis == 0u) { s_x_cnt = s_jog.pos; }
+    else                  { s_y_cnt = s_jog.pos; }
+}
+
+/* ä¸»å¾ªç¯è°ƒç”¨: ä¸Šä¸€æ®µèµ°å®Œå°±è®°è´¦; è¿˜æŒ‰ç€å°±å‘ä¸‹ä¸€æ®µ */
 static void JogTick(void)
 {
-    int32_t  moved;
-    uint32_t el;
+    int32_t d;
 
-    if (s_jog == 0u) { return; }
+    if (!f1_jog_busy(&s_jog)) { return; }
 
-    el = s_ms - s_jog_t0;
-    moved = (int32_t)(((uint64_t)el * (uint64_t)s_jog_cps) / 1000u);
-    if (moved >= s_jog_dist)
+    d = f1_jog_poll(&s_jog, s_ms);
+    JogSync();
+    if (d != 0)
     {
-        moved = s_jog_dist;
-        if (s_jog == 1u)      { s_x_cnt = s_jog_c0 + moved; }
-        else if (s_jog == 2u) { s_x_cnt = s_jog_c0 - moved; }
-        else if (s_jog == 3u) { s_y_cnt = s_jog_c0 + moved; }
-        else                  { s_y_cnt = s_jog_c0 - moved; }
-        s_jog = 0u;
-        Led_Off();
+        if (s_jog.axis == 0u) { Pd42_MoveRel(USART2, ADDR_X, d, JOG_RPM, (uint8_t)JOG_ACCEL); }
+        else                  { Pd42_MoveRel(USART3, ADDR_Y, d, JOG_RPM, (uint8_t)JOG_ACCEL); }
+        f1_jog_sent(&s_jog, d, s_ms,
+                    XyWaitMs(d, JOG_RPM, (uint8_t)JOG_ACCEL) + JOG_GAP_MS);
     }
+    if (f1_jog_busy(&s_jog)) { Led_On(); } else { Led_Off(); }
 }
 
-/* ËÉÊÖ/¼±Í£: É²³µ + °´ÒÑ×ßÊ±¼ä¹ÀËãÎ»ÖÃ */
+/* æ¾æ‰‹ / è¦å‘åˆ«çš„è¿åŠ¨ä¹‹å‰: ä¸åˆ¹è½¦, ç­‰æ­£åœ¨èµ°çš„é‚£ä¸€æ®µèµ°å®Œ(æœ€å¤šä¸€æ®µ 5mm), è®°è´¦å‡†ç¡® */
 static void JogStop(void)
 {
-    int32_t  moved;
-    uint32_t el;
+    if (!f1_jog_busy(&s_jog)) { return; }
 
-    if (s_jog == 0u) { return; }
-
-    /* ÏÈÉ²³µ */
-    if ((s_jog == 1u) || (s_jog == 2u)) { Pd42_NoData(USART2, ADDR_X, 0xFCu); }
-    else                                { Pd42_NoData(USART3, ADDR_Y, 0xFCu); }
-
-    /* 0xFC »áÈÃÇı¶¯Æ÷Í£ÔÚ"É²³µ"×´Ì¬, ²»ÇåµôÏÂÒ»´Î¾Í²»¶¯;
-     * 0xFB Çå³ı×´Ì¬(¶Â×ª/É²³µ/Ê§ÄÜ) ÕıºÃ½âËü */
-    DelayMs(20u);
-    if ((s_jog == 1u) || (s_jog == 2u)) { Pd42_NoData(USART2, ADDR_X, 0xFBu); }
-    else                                { Pd42_NoData(USART3, ADDR_Y, 0xFBu); }
-
-    el = s_ms - s_jog_t0;
-    moved = (int32_t)(((uint64_t)el * (uint64_t)s_jog_cps) / 1000u);
-    if (moved > s_jog_dist) { moved = s_jog_dist; }
-
-    if (s_jog == 1u)      { s_x_cnt = s_jog_c0 + moved; }
-    else if (s_jog == 2u) { s_x_cnt = s_jog_c0 - moved; }
-    else if (s_jog == 3u) { s_y_cnt = s_jog_c0 + moved; }
-    else                  { s_y_cnt = s_jog_c0 - moved; }
-
-    s_jog = 0u;
+    f1_jog_release(&s_jog);
+    DelayMs(f1_jog_remaining_ms(&s_jog, s_ms));
+    (void)f1_jog_poll(&s_jog, s_ms);
+    JogSync();
     Led_Off();
 }
-/* ============================ 7. Ö¸Áî½âÎö ============================ */
+
+/* æ€¥åœ: ç«‹å³åˆ¹è½¦, è¢«æ‰“æ–­çš„é‚£ä¸€æ®µæŒ‰æ—¶é—´å æ¯”ä¼°ç®—(è¯¯å·®ä¸è¶…è¿‡ä¸€æ®µ) */
+static void JogAbort(void)
+{
+    uint8_t ax;
+
+    if (!f1_jog_busy(&s_jog)) { return; }
+
+    ax = s_jog.axis;
+    if (ax == 0u) { Pd42_NoData(USART2, ADDR_X, 0xFCu); }
+    else          { Pd42_NoData(USART3, ADDR_Y, 0xFCu); }
+
+    (void)f1_jog_abort(&s_jog, s_ms);
+    JogSync();
+
+    /* 0xFC ä¼šè®©é©±åŠ¨å™¨åœåœ¨"åˆ¹è½¦"çŠ¶æ€, ä¸æ¸…æ‰ä¸‹ä¸€æ¬¡å°±ä¸åŠ¨; 0xFB æ¸…é™¤çŠ¶æ€ */
+    DelayMs(20u);
+    if (ax == 0u) { Pd42_NoData(USART2, ADDR_X, 0xFBu); }
+    else          { Pd42_NoData(USART3, ADDR_Y, 0xFBu); }
+    Led_Off();
+}
+/* ============================ 7. æŒ‡ä»¤è§£æ ============================ */
 
 static int32_t ParseInt(const char **pp)
 {
@@ -1078,39 +1349,16 @@ static void ReplyPos(void)
     Reply(buf);
 }
 
-/* ×ßµ½ X/Y µÄÖ¸¶¨¼ÇÕËÎ»ÖÃ(¼ÆÊı).
- * ÓÃ"Ïà¶ÔÒÆ¶¯ + ·½Ïò×Ö½Ú", ²»ÓÃ 0xF2 ¾ø¶ÔÎ»ÖÃ: Êµ²âÇı¶¯Æ÷°Ñ¾ø¶ÔÎ»ÖÃµ±¡¾ÎŞ·ûºÅ¡¿,
- * Ä¿±êÎª¸ºÊıÊ±»á±ä³É 42 ÒÚµÄ¾ŞÖµ -> Ò»Ö±×ª²»Í£ (×ªÅÌ·´Ïò¾ÍÊÇÕâ¸ö¿Ó).
- * Ïà¶ÔÒÆ¶¯µÄÖÕµãÓÉÇı¶¯Æ÷±Õ»·±£Ö¤, ¾«¶ÈÒ»Ñù. */
+/* èµ°åˆ° X/Y çš„æŒ‡å®šè®°è´¦ä½ç½®(è®¡æ•°).
+ * ç”¨"ç›¸å¯¹ç§»åŠ¨ + æ–¹å‘å­—èŠ‚", ä¸ç”¨ 0xF2 ç»å¯¹ä½ç½®: å®æµ‹é©±åŠ¨å™¨æŠŠç»å¯¹ä½ç½®å½“ã€æ— ç¬¦å·ã€‘,
+ * ç›®æ ‡ä¸ºè´Ÿæ•°æ—¶ä¼šå˜æˆ 42 äº¿çš„å·¨å€¼ -> ä¸€ç›´è½¬ä¸åœ (è½¬ç›˜åå‘å°±æ˜¯è¿™ä¸ªå‘).
+ * X/Y åŒæ—¶è”åŠ¨èµ°åˆ°ä½. */
 static void GoAbsCnt(int32_t cx, int32_t cy)
 {
-    int32_t  dx;
-    int32_t  dy;
-    uint32_t tx = 0u;
-    uint32_t ty = 0u;
-    uint32_t t;
+    int32_t dx = cx - s_x_cnt;
+    int32_t dy = cy - s_y_cnt;
 
-    dx = cx - s_x_cnt;
-    dy = cy - s_y_cnt;
-
-    if (dx != 0)
-    {
-        tx = MoveMs(dx, XY_RPM);
-        Pd42_MoveRel(USART2, ADDR_X, dx, XY_RPM, (uint8_t)XY_ACCEL);
-    }
-    if (dy != 0)
-    {
-        ty = MoveMs(dy, XY_RPM);
-        Pd42_MoveRel(USART3, ADDR_Y, dy, XY_RPM, (uint8_t)XY_ACCEL);
-    }
-
-    t = (tx > ty) ? tx : ty;
-    if (t != 0u)
-    {
-        Led_On();
-        DelayMs(t + WAIT_MARGIN_MS);
-        Led_Off();
-    }
+    XY_MoveCnt(dx, dy);
 
     s_x_cnt = cx;
     s_y_cnt = cy;
@@ -1129,15 +1377,19 @@ static void Handle(char *line)
 
     if (s_estop != 0u)
     {
-        if ((strcmp(line, "MD") == 0) || (strcmp(line, "md") == 0) ||
-            (strcmp(line, "EN") == 0) || (strcmp(line, "en") == 0))
+        if ((strcmp(line, "MD") == 0) || (strcmp(line, "md") == 0))
         {
             s_estop = 0u;
-            Pd42_NoData(USART2, ADDR_X,  0xFBu);   /* ÇåÉ²³µ/¶Â×ª/Ê§ÄÜ, ²»·¢ 0xFA(»áÊ¹Çı¶¯Æ÷ÏÔÊ¾Òì³£) */
+            s_auto  = 0u;
+            Pd42_NoData(USART2, ADDR_X,  0xFBu);   /* æ¸…åˆ¹è½¦/å µè½¬/å¤±èƒ½, ä¸å‘ 0xFA(ä¼šä½¿é©±åŠ¨å™¨æ˜¾ç¤ºå¼‚å¸¸) */
             Pd42_NoData(USART3, ADDR_Y,  0xFBu);
-#if (TURNTABLE_PULSE == 0)
-            Pd42_NoData(USART2, ADDR_TT, 0xFBu);
-#endif
+            Reply("OK\n");
+        }
+        else if ((strcmp(line, "EN") == 0) || (strcmp(line, "en") == 0))
+        {
+            s_estop = 0u;
+            Pd42_NoData(USART2, ADDR_X,  0xFBu);   /* æ¸…åˆ¹è½¦/å µè½¬/å¤±èƒ½, ä¸å‘ 0xFA(ä¼šä½¿é©±åŠ¨å™¨æ˜¾ç¤ºå¼‚å¸¸) */
+            Pd42_NoData(USART3, ADDR_Y,  0xFBu);
             Reply("OK\n");
         }
 
@@ -1152,18 +1404,43 @@ static void Handle(char *line)
         return;
     }
 
-    /* ²éÑ¯ */
+    /* æŸ¥è¯¢ */
     if ((strcmp(line, "PS") == 0) || (strcmp(line, "ps") == 0))
     {
         ReplyPos();
         return;
     }
-    if (strcmp(line, "?") == 0)
+    /* WK,<åƒåˆ†æ¯”>: X/Y ç­‰å¾…æ—¶é—´é‡ŒåŠ å‡é€Ÿæ–œå¡çš„æ¯”ä¾‹(é»˜è®¤ 1000, 0 = ä¸ç®—æ–œå¡, ä¸åŸå›ºä»¶ç›¸åŒ)
+     * WK? æŸ¥è¯¢ -> WK,<åƒåˆ†æ¯”>. å®æµ‹å‘ç° DONE æ—©äºå®é™…åœç¨³å°±è°ƒå¤§, è§çƒ§å½•è¯´æ˜ */
+    if (((line[0] == 'W') || (line[0] == 'w')) && ((line[1] == 'K') || (line[1] == 'k')))
     {
-        Reply("READY\n");
+        int32_t v;
+        char    buf[16];
+        uint8_t k = 0u;
+        char    tmp[6];
+        uint8_t m = 0u;
+        uint32_t sc;
+
+        if (line[2] == '?')
+        {
+            sc = s_ramp_scale;
+            buf[k++] = 'W'; buf[k++] = 'K'; buf[k++] = ',';
+            do { tmp[m++] = (char)('0' + (sc % 10u)); sc /= 10u; } while (sc > 0u);
+            while (m > 0u) { buf[k++] = tmp[--m]; }
+            buf[k++] = '\n'; buf[k] = 0;
+            Reply(buf);
+            return;
+        }
+        p = line + 2;
+        while (*p == ',') { p++; }
+        v = ParseInt(&p);
+        if ((v < 0) || (v > 5000)) { Reply("ERR\n"); return; }
+        s_ramp_scale = (uint32_t)v;
+        Reply("OK\n");
         return;
     }
-    /* ÈíÏŞÎ»¿ª¹Ø: LM0 ¹Ø(¿É×ÔÓÉÅ²µ½½ÇÉÏ) / LM1 ¿ª / LM? ²éÑ¯ */
+
+    /* è½¯é™ä½å¼€å…³: LM0 å…³(å¯è‡ªç”±æŒªåˆ°è§’ä¸Š) / LM1 å¼€ / LM? æŸ¥è¯¢ */
     if (((line[0] == 'L') || (line[0] == 'l')) && ((line[1] == 'M') || (line[1] == 'm')))
     {
         if (line[2] == '0') { s_lim = 0u; Reply("OK\n"); return; }
@@ -1172,8 +1449,8 @@ static void Handle(char *line)
         return;
     }
 
-    /* Éè·ÖÖáÈíÏŞÎ»: SL,<xlo>,<xhi>,<ylo>,<yhi>   µ¥Î» 0.1mm, ÔÊĞí¸ºÖµ
-     * Àı: SL,0,250,-100,100   -> X 0~25.0mm, Y -10.0~10.0mm */
+    /* è®¾åˆ†è½´è½¯é™ä½: SL,<xlo>,<xhi>,<ylo>,<yhi>   å•ä½ 0.1mm, å…è®¸è´Ÿå€¼
+     * ä¾‹: SL,0,250,-100,100   -> X 0~25.0mm, Y -10.0~10.0mm */
     if (((line[0] == 'S') || (line[0] == 's')) && ((line[1] == 'L') || (line[1] == 'l')))
     {
         int32_t a;
@@ -1205,23 +1482,24 @@ static void Handle(char *line)
     if ((strcmp(line, "MD") == 0) || (strcmp(line, "md") == 0))
     {
         s_auto = 0u;
+        /* æ³¨æ„: MD åªåˆ‡æ¨¡å¼, ã€ä¸ã€‘ä½¿èƒ½è½¬ç›˜.
+         * æŒ‰ç°åœºè¦æ±‚: ä¸Šç”µåè½¬ç›˜ä¸€ç›´å¤±èƒ½(æ‰‹å¯è½¬), åªæœ‰çœŸæ­£è¦è½¬ç›˜(RT/TS)æ—¶æ‰ä½¿èƒ½,
+         * å¦åˆ™ App ä¸€å¯åŠ¨å°±å‘ MD, è½¬ç›˜åˆä¼šè¢«é”ä½. */
         Reply("OK\n");
         return;
     }
     if ((strcmp(line, "AT") == 0) || (strcmp(line, "at") == 0))
     {
         s_auto = 1u;
+        /* æŒ‰è¦æ±‚: ä¸å¤±æ•ˆèƒ½, ç©ºé—²ä¹Ÿä¿æŒä½¿èƒ½é”ä½(ä¸åˆ¹è½¦) */
         Reply("OK\n");
         return;
     }
-    /* EN: ÖØĞÂÇå×´Ì¬ + Ê¹ÄÜÈıÌ¨Çı¶¯Æ÷(Òì³£/µôÊ¹ÄÜºó²»ÓÃ¶Ïµç, Ïà»úÉÏµã ENABLE ¼´¿É) */
+    /* EN: æ¸… X/Y åˆ¹è½¦ä¸æ•…éšœ; ä¸è§£é™¤è½¬ç›˜åˆ¹è½¦(é˜²æ­¢ä¸Šä½æœºè¶…æ—¶è‡ªåŠ¨è¡¥ EN å¯¼è‡´è½¬ç›˜è§£åˆ¹è‡ªæ¿€) */
     if ((strcmp(line, "EN") == 0) || (strcmp(line, "en") == 0))
     {
         Pd42_NoData(USART2, ADDR_X,  0xFBu);
         Pd42_NoData(USART3, ADDR_Y,  0xFBu);
-#if (TURNTABLE_PULSE == 0)
-        Pd42_NoData(USART2, ADDR_TT, 0xFBu);
-#endif
         s_estop = 0u;
         Reply("OK\n");
         return;
@@ -1241,17 +1519,19 @@ static void Handle(char *line)
         s_x_cnt = 0;
         s_y_cnt = 0;
         s_slot = 0;
-        s_tt_cnt = 0;
-        Pd42_NoData(USART2, ADDR_TT, 0xF8u);   /* ×ªÅÌ¾ø¶ÔÎ»ÖÃÇåÁã */
-        Pd42_NoData(USART2, ADDR_X, 0xF8u);      /* Çı¶¯Æ÷Î»ÖÃÇåÁã */
+        s_tt_rem = 0;
+        s_tt_abs = 0;
+        s_tt_abs_synced = 1u;
+        Pd42_NoData(USART2, ADDR_TT, 0xF8u);   /* è½¬ç›˜ç»å¯¹ä½ç½®æ¸…é›¶ */
+        Pd42_NoData(USART2, ADDR_X, 0xF8u);      /* é©±åŠ¨å™¨ä½ç½®æ¸…é›¶ */
         Pd42_NoData(USART3, ADDR_Y, 0xF8u);
         Reply("OK\n");
         return;
     }
-    /* GX,<x10>,<y10>: ×ß¾ø¶Ô×ø±ê, µ¥Î» 0.1mm (ÊÓ¾õ/ÉÏÎ»»úÓÃ). Àı: GX,1250,830
-     *   - ËÙ¶È/¼Ó¼õËÙÓëÊÖ¶¯µã¶¯ÍêÈ«ÏàÍ¬
-     *   - ÈíÏŞÎ»¿ªÆôÊ±³¬·¶Î§»Ø ERR, ²»·¢ÆğÔË¶¯
-     *   - µ½µã»Ø DONE; ½áÊøºó¼ÇÕË = Ä¿±ê(Ë³´øĞ£×¼Æ¯ÒÆ) */
+    /* GX,<x10>,<y10>: èµ°ç»å¯¹åæ ‡, å•ä½ 0.1mm (è§†è§‰/ä¸Šä½æœºç”¨). ä¾‹: GX,1250,830
+     *   - é€Ÿåº¦/åŠ å‡é€Ÿä¸æ‰‹åŠ¨ç‚¹åŠ¨å®Œå…¨ç›¸åŒ
+     *   - è½¯é™ä½å¼€å¯æ—¶è¶…èŒƒå›´å› ERR, ä¸å‘èµ·è¿åŠ¨
+     *   - åˆ°ç‚¹å› DONE; ç»“æŸåè®°è´¦ = ç›®æ ‡(é¡ºå¸¦æ ¡å‡†æ¼‚ç§») */
     if (((line[0] == 'G') || (line[0] == 'g')) &&
         ((line[1] == 'X') || (line[1] == 'x')))
     {
@@ -1284,7 +1564,7 @@ static void Handle(char *line)
         return;
     }
 
-    /* GH: »ØÁãµã(¾ø¶ÔÎ»ÖÃ 0) */
+    /* GH: å›é›¶ç‚¹(ç»å¯¹ä½ç½® 0) */
     if ((strcmp(line, "GH") == 0) || (strcmp(line, "gh") == 0))
     {
         JogStop();
@@ -1293,7 +1573,7 @@ static void Handle(char *line)
         return;
     }
 
-    /* ÔË¶¯Àà: ×Ô¶¯Ä£Ê½ÏÂÒ»ÂÉ¾Ü¾ø */
+    /* è¿åŠ¨ç±»: è‡ªåŠ¨æ¨¡å¼ä¸‹ä¸€å¾‹æ‹’ç» */
     if (s_auto != 0u)
     {
         Reply("ERR\n");
@@ -1301,12 +1581,15 @@ static void Handle(char *line)
     }
 
     /* ===== èˆµæœº: çº¯è„‰å®½æ¡¥ =====
-     *   SP<ch>,<us>   è®¾æŸä¸€è·¯è„‰å®?us); ch=1..3, us=0 è¡¨ç¤ºå…³æ‰è¿™ä¸€è·¯è„‰å†?     *   SQ            æŸ¥è¯¢ä¸‰è·¯å½“å‰å®é™…è„‰å®½
-     *   SO            ä¸‰è·¯å…¨éƒ¨å…³è„‰å†?     *
-     * è§’åº¦/é€Ÿåº¦/åœæ­¢ç‚?æ­»åŒº çš„æ¢ç®—å…¨åœ¨ç›¸æœºç«¯(servo_remote App)é‡?
-     * è¿™é‡Œåªè®¤"å¾®ç§’", æ‰€ä»¥ä»¥åè°ƒèˆµæœºå‚æ•°ä¸ç”¨å†çƒ§ STM32ã€?     * æ³¨æ„: ST æ˜¯ç”µæœºæ€¥åœ, åœ¨æœ¬åˆ†æ”¯ä¹‹å‰å°±å·²ç»å¤„ç†æ‰äº? ä¸ä¼šå†²çª */
-    /* IT: I2C ×Ô¼ì ¡ª¡ª ¶Á PCA9685 µÄ MODE1(0x00).
-     * Õı³£Ó¦´ğ: I2C,20 (»½ĞÑ+×Ô¶¯µİÔö). Ã»Ó¦´ğËµÃ÷ Ã»½Ó°å/Ïß´í/Ã»¹©µç/µØÖ·²»ÊÇ0x40 */
+     *   SP<ch>,<us>   è®¾æŸä¸€è·¯è„‰å®½(us); ch=1..3, us=0 è¡¨ç¤ºå…³æ‰è¿™ä¸€è·¯è„‰å†²
+     *   SQ            æŸ¥è¯¢ä¸‰è·¯å½“å‰å®é™…è„‰å®½
+     *   SO            ä¸‰è·¯å…¨éƒ¨å…³è„‰å†²
+     *
+     * è§’åº¦/é€Ÿåº¦/åœæ­¢ç‚¹/æ­»åŒº çš„æ¢ç®—å…¨åœ¨ç›¸æœºç«¯(servo_remote App)é‡Œ,
+     * è¿™é‡Œåªè®¤"å¾®ç§’", æ‰€ä»¥ä»¥åè°ƒèˆµæœºå‚æ•°ä¸ç”¨å†çƒ§ STM32ã€‚
+     * æ³¨æ„: ST æ˜¯ç”µæœºæ€¥åœ, åœ¨æœ¬åˆ†æ”¯ä¹‹å‰å°±å·²ç»å¤„ç†æ‰äº†, ä¸ä¼šå†²çª */
+    /* IT: I2C è‡ªæ£€ â€”â€” è¯» PCA9685 çš„ MODE1(0x00).
+     * æ­£å¸¸åº”ç­”: I2C,20 (å”¤é†’+è‡ªåŠ¨é€’å¢). æ²¡åº”ç­”è¯´æ˜ æ²¡æ¥æ¿/çº¿é”™/æ²¡ä¾›ç”µ/åœ°å€ä¸æ˜¯0x40 */
     if ((strcmp(line, "IT") == 0) || (strcmp(line, "it") == 0))
     {
         uint8_t v = 0u;
@@ -1331,9 +1614,10 @@ static void Handle(char *line)
         return;
     }
 
-    /* PK,<Ç§·Ö±È>: Âö¿í±ÈÀıĞ£×¼. Ä¬ÈÏ 1067 (Êµ²â°å×ÓÖÜÆÚ 18.75ms)
-     *   µ÷·¨: ·¢ SP1,1500, Èô¶æ»úÈÔÂıÂı×ª, ¾ÍÍù´ó/Ğ¡µ÷Õâ¸öÊı, Ö±µ½ÍêÈ«Í£×¡ */
-    if ((strcmp(line, "PK") == 0) || (strcmp(line, "pk") == 0))
+    /* PK,<åƒåˆ†æ¯”>: è„‰å®½æ¯”ä¾‹æ ¡å‡†. é»˜è®¤ 1067 (å®æµ‹æ¿å­å‘¨æœŸ 18.75ms)
+     *   è°ƒæ³•: å‘ SP1,1500, è‹¥èˆµæœºä»æ…¢æ…¢è½¬, å°±å¾€å¤§/å°è°ƒè¿™ä¸ªæ•°, ç›´åˆ°å®Œå…¨åœä½ */
+    /* åŸå›ºä»¶è¿™é‡Œç”¨ strcmp(line,"PK"), å¸¦å‚æ•°çš„ "PK,1067" æ°¸è¿œå¯¹ä¸ä¸Š -> å› ERR; æ”¹æˆå‰ç¼€åŒ¹é… */
+    if (((line[0] == 'P') || (line[0] == 'p')) && ((line[1] == 'K') || (line[1] == 'k')))
     {
         int32_t v;
         p = line + 2;
@@ -1348,7 +1632,7 @@ static void Handle(char *line)
         return;
     }
 
-    /* PG: »Ø¶Á°å×Ó×´Ì¬ -> PCA,<MODE1 Ê®Áù½øÖÆ>,<Ô¤·ÖÆµ>,<±ÈÀı> */
+    /* PG: å›è¯»æ¿å­çŠ¶æ€ -> PCA,<MODE1 åå…­è¿›åˆ¶>,<é¢„åˆ†é¢‘>,<æ¯”ä¾‹> */
     if ((strcmp(line, "PG") == 0) || (strcmp(line, "pg") == 0))
     {
         uint8_t m1 = 0u;
@@ -1429,37 +1713,32 @@ static void Handle(char *line)
     }
 
 
-    /* Á¬¶¯: JGX+ / JGX- / JGY+ / JGY- Ò»´Î³¤×ß¿ªÊ¼; JGS É²³µ½áÊø
- * ×¢Òâ: ÕâÀï¾ø¶Ô²»·¢ 0xFB/0xF9/0xFA, ÄÇ¼¸Ìõ»á°ÑÇı¶¯Æ÷½Á½ø"Òì³£" */    if (((line[0] == 'J') || (line[0] == 'j')) &&
+    /* è¿åŠ¨: JGX+ / JGX- / JGY+ / JGY- å¼€å§‹(åˆ†æ®µèµ°, æ¯æ®µ JOG_CHUNK_10); JGS æ¾æ‰‹
+     * æ¾æ‰‹ä¸åˆ¹è½¦: å½“å‰è¿™æ®µèµ°å®Œå°±åœ, ä½ç½®æŒ‰å®é™…å‘å‡ºçš„è®¡æ•°è®°è´¦ */
+    if (((line[0] == 'J') || (line[0] == 'j')) &&
         ((line[1] == 'G') || (line[1] == 'g')))
     {
         uint8_t  ax;
-        uint8_t  sgn;
+        int8_t   sgn;
         int32_t  c10;
-        int32_t  cur;
-        int32_t  lo;
-        int32_t  hi;
-        int32_t  dist;
-        int32_t  maxd;
 
         if ((line[2] == 'S') || (line[2] == 's'))
         {
-            JogStop();
+            f1_jog_release(&s_jog);
             Reply("OK\n");
             return;
         }
 
-        if ((line[2] == 'X') || (line[2] == 'x'))      { ax = 1u; c10 = CNT_PER_MM10_X; }
-        else if ((line[2] == 'Y') || (line[2] == 'y')) { ax = 2u; c10 = CNT_PER_MM10_Y; }
+        if ((line[2] == 'X') || (line[2] == 'x'))      { ax = 0u; c10 = CNT_PER_MM10_X; }
+        else if ((line[2] == 'Y') || (line[2] == 'y')) { ax = 1u; c10 = CNT_PER_MM10_Y; }
         else                                           { Reply("ERR\n"); return; }
 
-        if      (line[3] == '+') { sgn = 1u; }
-        else if (line[3] == '-') { sgn = 0u; }
+        if      (line[3] == '+') { sgn = 1; }
+        else if (line[3] == '-') { sgn = -1; }
         else                     { Reply("ERR\n"); return; }
 
-        /* Í¬·½Ïò»¹ÔÚ×ß: ²»ÖØÆô(App °´×¡Ê±»áĞø·¢) */
-        if ((s_jog != 0u) &&
-            (s_jog == ((ax == 1u) ? (sgn ? 1u : 2u) : (sgn ? 3u : 4u))))
+        /* åŒæ–¹å‘è¿˜æŒ‰ç€: ä¸é‡å¯(App æŒ‰ä½æ—¶ä¼šç»­å‘) */
+        if ((s_jog.active != 0u) && (s_jog.axis == ax) && (s_jog.dir == sgn))
         {
             Reply("OK\n");
             return;
@@ -1467,33 +1746,17 @@ static void Handle(char *line)
 
         JogStop();
 
-        cur  = (ax == 1u) ? s_x_cnt : s_y_cnt;
-        lo   = (ax == 1u) ? LimXLo() : LimYLo();
-        hi   = (ax == 1u) ? LimXHi() : LimYHi();
-        maxd = JOG_MAX_10 * c10;
-
-        dist = (sgn != 0u) ? (hi - cur) : (cur - lo);
-        if (dist > maxd) { dist = maxd; }
-        if (dist <= 0)   { Reply("ERR\n"); return; }
-
-        if (ax == 1u)
+        if (!f1_jog_start(&s_jog, ax, sgn,
+                          (ax == 0u) ? s_x_cnt : s_y_cnt,
+                          (ax == 0u) ? LimXLo() : LimYLo(),
+                          (ax == 0u) ? LimXHi() : LimYHi(),
+                          JOG_CHUNK_10 * c10))
         {
-            Pd42_MoveRel(USART2, ADDR_X, (sgn != 0u) ? dist : -dist,
-                         JOG_RPM, (uint8_t)JOG_ACCEL);
-        }
-        else
-        {
-            Pd42_MoveRel(USART3, ADDR_Y, (sgn != 0u) ? dist : -dist,
-                         JOG_RPM, (uint8_t)JOG_ACCEL);
+            Reply("ERR\n");
+            return;
         }
 
-        s_jog_c0   = cur;
-        s_jog_dist = dist;
-        s_jog_t0   = s_ms;
-        s_jog_cps  = (int32_t)(((uint32_t)COUNTS_PER_REV * JOG_RPM) / 60u);
-        s_jog      = (ax == 1u) ? (sgn ? 1u : 2u) : (sgn ? 3u : 4u);
-
-        Led_On();
+        JogTick();                 /* ç«‹å³å‘ç¬¬ä¸€æ®µ */
         Reply("OK\n");
         return;
     }
@@ -1535,8 +1798,239 @@ static void Handle(char *line)
         return;
     }
 
-    /* TP,<rpm>,<accel>: Éè×ªÅÌÑ²º½ËÙ¶È/¼Ó¼õËÙµµ (ÔËĞĞÊ±¿Éµ÷, ²»±£´æ)
-     * TG,<fin_cnt>,<fin_rpm>: ÉèÁ½¶ÎÊ½µÄ"×îºóÒ»¶Î¾àÀë"ºÍ"ÂıËÙ" (fin_cnt=0 ±íÊ¾²»·Ö¶Î) */
+    /* ===== è½¬å°é©±åŠ¨å™¨è¯Šæ–­/è°ƒå‚ (éœ€ PA3 æ¥é©±åŠ¨å™¨ TX) ===== */
+    /* QRI,<func>: é€šç”¨æŸ¥è¯¢, åŸæ ·æ‰“å°å›åŒ…æ•°æ®(åè¿›åˆ¶) -> QRI,<func>,<len>,<b0>,... */
+    if (((line[0] == 'Q') || (line[0] == 'q')) &&
+        ((line[1] == 'R') || (line[1] == 'r')) &&
+        ((line[2] == 'I') || (line[2] == 'i')))
+    {
+        uint8_t  code;
+        uint8_t  d0[1];
+        uint8_t  rb[20];
+        uint8_t  cnt;
+        char     ob[96];
+        uint8_t  k;
+        uint8_t  i;
+
+        p = line + 3;
+        while (*p == ',') { p++; }
+        code = (uint8_t)ParseInt(&p);
+
+        d0[0] = 0u;
+        cnt = Tt_Query(code, d0, 0u, rb, 20u);
+        if (cnt == 0u) { Reply("ERR\n"); return; }
+        if (rb[0] != 0x01u) { Reply("ERR\n"); return; }      /* ç»“æœç éæˆåŠŸ */
+
+        ob[0] = 'Q'; ob[1] = 'R'; ob[2] = 'I'; ob[3] = ',';
+        k = PutInt(ob, 4u, (int32_t)code);
+        ob[k] = ','; k++;
+        k = PutInt(ob, k, (int32_t)cnt);
+        for (i = 0u; i < cnt; i++)
+        {
+            ob[k] = ','; k++;
+            k = PutInt(ob, k, (int32_t)rb[i]);
+        }
+        ob[k] = '\n'; k++; ob[k] = 0;
+        Reply(ob);
+        return;
+    }
+
+    /* QPID: è¯»ä½ç½®ç¯ PID (0x27) -> PID,<P>,<I>,<D> */
+    if (((line[0] == 'Q') || (line[0] == 'q')) &&
+        ((line[1] == 'P') || (line[1] == 'p')) &&
+        ((line[2] == 'I') || (line[2] == 'i')) &&
+        ((line[3] == 'D') || (line[3] == 'd')))
+    {
+        uint8_t  d0[1];
+        uint8_t  q[16];
+        uint8_t  cnt;
+        char     ob[64];
+        uint8_t  k;
+        uint32_t kp;
+        uint32_t ki;
+        uint32_t kd;
+
+        d0[0] = 0u;
+        cnt = Tt_Query(0x27u, d0, 0u, q, 16u);
+        if (cnt < 13u) { Reply("ERR\n"); return; }
+        if (q[0] != 0x01u) { Reply("ERR\n"); return; }
+
+        kp = ((uint32_t)q[1] << 24) | ((uint32_t)q[2] << 16) | ((uint32_t)q[3] << 8) | (uint32_t)q[4];
+        ki = ((uint32_t)q[5] << 24) | ((uint32_t)q[6] << 16) | ((uint32_t)q[7] << 8) | (uint32_t)q[8];
+        kd = ((uint32_t)q[9] << 24) | ((uint32_t)q[10] << 16) | ((uint32_t)q[11] << 8) | (uint32_t)q[12];
+
+        ob[0] = 'P'; ob[1] = 'I'; ob[2] = 'D'; ob[3] = ',';
+        k = PutInt(ob, 4u, (int32_t)kp);
+        ob[k] = ','; k++;
+        k = PutInt(ob, k, (int32_t)ki);
+        ob[k] = ','; k++;
+        k = PutInt(ob, k, (int32_t)kd);
+        ob[k] = '\n'; k++; ob[k] = 0;
+        Reply(ob);
+        return;
+    }
+
+    /* TPID,<P>,<I>,<D>: å†™ä½ç½®ç¯ PID (0x63) â€” åªæ”¹å†…å­˜, æ–­ç”µæ¢å¤; æ°¸ä¹…ä¿å­˜å‘ PSAVE */
+    if (((line[0] == 'T') || (line[0] == 't')) &&
+        ((line[1] == 'P') || (line[1] == 'p')) &&
+        ((line[2] == 'I') || (line[2] == 'i')) &&
+        ((line[3] == 'D') || (line[3] == 'd')))
+    {
+        int32_t kp;
+        int32_t ki;
+        int32_t kd;
+
+        p = line + 4;
+        if (*p != ',') { Reply("ERR\n"); return; }
+        p++;
+        kp = ParseInt(&p);
+        if (*p != ',') { Reply("ERR\n"); return; }
+        p++;
+        ki = ParseInt(&p);
+        if (*p != ',') { Reply("ERR\n"); return; }
+        p++;
+        kd = ParseInt(&p);
+
+        if ((kp < 0) || (kp > 100000) || (ki < 0) || (ki > 100000) ||
+            (kd < 0) || (kd > 100000))
+        {
+            Reply("ERR\n");
+            return;
+        }
+
+        Pd42_WritePid(USART2, ADDR_TT, (uint32_t)kp, (uint32_t)ki, (uint32_t)kd);
+        s_tt_pid_applied = 1u;
+        Reply("OK\n");
+        return;
+    }
+
+    /* PSAVE: å‚æ•°ä¿å­˜ (0x04) â€” æŠŠå½“å‰ PID ç­‰å†™è¿›é©±åŠ¨å™¨ EEPROM */
+    if ((strcmp(line, "PSAVE") == 0) || (strcmp(line, "psave") == 0))
+    {
+        uint8_t d0[1];
+        uint8_t q[4];
+
+        d0[0] = 0u;
+        if (Tt_Query(0x04u, d0, 0u, q, 4u) == 0u) { Reply("ERR\n"); return; }
+        if (q[0] != 0x01u) { Reply("ERR\n"); return; }
+        Reply("OK\n");
+        return;
+    }
+
+    /* TMODE,<0|1|2> / TMODE?: 0=é—­ç¯ç›¸å¯¹(0xF3) 1=å¼€ç¯ç›¸å¯¹(0xE2) 2=é—­ç¯ç»å¯¹(0xF2,å•å‘æ­£è½¬é›¶ç´¯ç§¯è¯¯å·®) */
+    if ((strcmp(line, "TMODE?") == 0) || (strcmp(line, "tmode?") == 0))
+    {
+        char ob[12];
+        ob[0] = 'T'; ob[1] = 'M'; ob[2] = 'O'; ob[3] = 'D'; ob[4] = 'E'; ob[5] = ',';
+        ob[6] = (char)('0' + s_tt_mode);
+        ob[7] = '\n'; ob[8] = 0;
+        Reply(ob);
+        return;
+    }
+    if ((strcmp(line, "TMODE,0") == 0) || (strcmp(line, "tmode,0") == 0))
+    {
+        s_tt_mode = 0u;
+        s_tt_abs_synced = 0u;
+        Reply("OK\n");
+        return;
+    }
+    if ((strcmp(line, "TMODE,1") == 0) || (strcmp(line, "tmode,1") == 0))
+    {
+        s_tt_mode = 1u;
+        s_tt_abs_synced = 0u;
+        Reply("OK\n");
+        return;
+    }
+    if ((strcmp(line, "TMODE,2") == 0) || (strcmp(line, "tmode,2") == 0))
+    {
+#if (TURNTABLE_PULSE == 0)
+#if (TT_BRAKE_NOW == 1)
+        if (s_tt_braked != 0u)
+        {
+            Pd42_NoData(USART2, ADDR_TT, 0xFBu);
+            s_tt_braked = 0u;
+            DelayMs(10u);
+        }
+#endif
+        Pd42_NoData(USART2, ADDR_TT, 0xF8u);   /* åˆ‡å…¥ç»å¯¹æ¨¡å¼å…ˆåŒæ­¥æ¸…é›¶é©±åŠ¨å™¨ä½ç½®, é˜²æ­¢è·³å˜è·‘é£ */
+        DelayMs(10u);
+#endif
+        s_tt_abs  = 0;
+        s_tt_rem  = 0;
+        s_tt_abs_synced = 1u;
+        s_tt_mode = 2u;
+        Reply("OK\n");
+        return;
+    }
+
+    /* TSTP: ç«‹åˆ»ç»™è½¬ç›˜é©±åŠ¨å™¨å‘ 0xFC(åˆ¹è½¦), ç”¨äºç°åœºç¡®è®¤å±å¹•æ˜¯å¦æ˜¾ç¤º"åˆ¹è½¦" */
+    if ((strcmp(line, "TSTP") == 0) || (strcmp(line, "tstp") == 0))
+    {
+        Pd42_NoData(USART2, ADDR_TT, 0xFCu);
+#if (TT_BRAKE_NOW == 1)
+        s_tt_braked = 1u;
+#endif
+        Reply("OK\n");
+        return;
+    }
+    /* TCLR: å‘ 0xFB æ¸…é™¤çŠ¶æ€(åˆ¹è½¦/å µè½¬/å¤±èƒ½) */
+    if ((strcmp(line, "TCLR") == 0) || (strcmp(line, "tclr") == 0))
+    {
+        Pd42_NoData(USART2, ADDR_TT, 0xFBu);
+#if (TT_BRAKE_NOW == 1)
+        s_tt_braked = 0u;
+#endif
+        Reply("OK\n");
+        return;
+    }
+
+    /* TB,<0|1>,<delay_ms> / TB?: è¿è¡Œæ—¶è®¾/æŸ¥è½¬ç›˜åˆ°ä½è‡ªåŠ¨åˆ¹è½¦å¼€å…³ä¸åˆ¹è½¦å‰ç­‰å¾…æ—¶é—´(0~2000ms) */
+    if (((line[0] == 'T') || (line[0] == 't')) &&
+        ((line[1] == 'B') || (line[1] == 'b')))
+    {
+#if (TT_BRAKE_NOW == 1)
+        int32_t en;
+        int32_t dms;
+        char    ob[24];
+        uint8_t k;
+
+        if (line[2] == '?')
+        {
+            ob[0] = 'T'; ob[1] = 'B'; ob[2] = ',';
+            k = PutInt(ob, 3u, (int32_t)s_tt_brake_en);
+            ob[k] = ','; k++;
+            k = PutInt(ob, k, (int32_t)s_tt_brake_ms);
+            ob[k] = '\n'; k++; ob[k] = 0;
+            Reply(ob);
+            return;
+        }
+        p = line + 2;
+        if (*p != ',') { Reply("ERR\n"); return; }
+        p++;
+        if (!((*p >= '0') && (*p <= '9'))) { Reply("ERR\n"); return; }
+        en = ParseInt(&p);
+        if (*p != ',') { Reply("ERR\n"); return; }
+        p++;
+        if (!((*p >= '0') && (*p <= '9'))) { Reply("ERR\n"); return; }
+        dms = ParseInt(&p);
+        if ((*p != '\0') || ((en != 0) && (en != 1)) || (dms < 0) || (dms > 2000))
+        {
+            Reply("ERR\n");
+            return;
+        }
+        s_tt_brake_en = (uint8_t)en;
+        s_tt_brake_ms = (uint32_t)dms;
+        Reply("OK\n");
+        return;
+#else
+        Reply("ERR\n");
+        return;
+#endif
+    }
+
+    /* TP,<rpm>,<accel>: è®¾è½¬ç›˜å·¡èˆªé€Ÿåº¦/åŠ å‡é€Ÿæ¡£ (è¿è¡Œæ—¶å¯è°ƒ, ä¸ä¿å­˜)
+
+     * TG,<fin_cnt>,<fin_rpm>: è®¾ä¸¤æ®µå¼çš„"æœ€åä¸€æ®µè·ç¦»"å’Œ"æ…¢é€Ÿ" (fin_cnt=0 è¡¨ç¤ºä¸åˆ†æ®µ) */
     if (((line[0] == 'T') || (line[0] == 't')) &&
         ((line[1] == 'P') || (line[1] == 'p')))
     {
@@ -1577,26 +2071,30 @@ static void Handle(char *line)
         return;
     }
 
-    if ((line[0] == 'R') || (line[0] == 'r'))
+    if (((line[0] == 'R') || (line[0] == 'r')) &&
+        ((line[1] == 'T') || (line[1] == 't')))
     {
         int32_t d;
 
         p = line + 2;
+        if (!(((*p >= '0') && (*p <= '9')) || (*p == '+') || (*p == '-'))) { Reply("ERR\n"); return; }
         d = ParseInt(&p);
-        if ((d != 1) && (d != -1)) { Reply("ERR\n"); return; }
+        if ((*p != '\0') || (d == 0) || (d < -5) || (d > 5)) { Reply("ERR\n"); return; }
 
         TT_MoveSlots(d);
         Reply("DONE\n");
         return;
     }
 
-    if ((line[0] == 'T') || (line[0] == 't'))
+    if (((line[0] == 'T') || (line[0] == 't')) &&
+        ((line[1] == 'S') || (line[1] == 's')))
     {
         int32_t slot;
 
         p = line + 2;
+        if (!((*p >= '0') && (*p <= '9'))) { Reply("ERR\n"); return; }
         slot = ParseInt(&p);
-        if ((slot < 0) || (slot > 5)) { Reply("ERR\n"); return; }
+        if ((*p != '\0') || (slot < 0) || (slot > 5)) { Reply("ERR\n"); return; }
 
         TT_GotoSlot(slot);
         Reply("DONE\n");
@@ -1610,11 +2108,17 @@ static void Handle(char *line)
 
 int main(void)
 {
-    char    line[64];
-    uint8_t len = 0u;
-    int16_t c;
-    uint32_t last_cmd;
-    uint8_t  i;
+    char        line[64];
+    uint8_t     len = 0u;
+    uint8_t     bad = 0u;          /* æœ¬è¡Œè¶…é•¿æˆ–å« NUL: ä¸€å®šä¸æ˜¯åˆæ³•æŒ‡ä»¤ */
+    int16_t     c;
+    uint32_t    last_cmd;
+    uint8_t     i;
+    F1QuietGate gate;
+#if (TT_PID_AUTOSOFT == 1)
+    uint32_t    s_pid_t = 0u;
+    uint8_t     s_pid_done = 0u;
+#endif
 
     Tick_Init();
     Led_Init();
@@ -1623,56 +2127,148 @@ int main(void)
 #if (TURNTABLE_PULSE == 1)
     TT_Init();
 #endif
+    f1_jog_init(&s_jog);
+    f1_gate_init(&gate);
 
-    /* ÉÏµç²»¸øÇı¶¯Æ÷·¢ÈÎºÎÖ¡!
-     * Ô­Òò(Êµ²â): Ö¡·¢ÔçÁË»á±»Çı¶¯Æ÷µÄ×Ô¼ì¶ªµô -> Í£ÔÚ"É²³µ"; ·¢ÍíÁË(µÈ 600ms ºóÁ¬·¢)
-     * ·´¶ø»áÈÃËüÌøµ½"Òì³£". ËùÒÔ¸É´à²»Åö: Ëü×Ô¼ºÔõÃ´³õÊ¼»¯¾ÍÔõÃ´ÏÔÊ¾,
-     * µÚÒ»ÌõÔË¶¯Ö¸Áî(0xF3/0xF2)»á×Ô¶¯½âÉ²²¢Ê¹ÄÜ ¡ª¡ª ÕâÊÇÒÑÑéÖ¤µÄĞĞÎª. */
+    /* ä¸Šç”µä¸ç»™é©±åŠ¨å™¨å‘ä»»ä½•å¸§!
+     * åŸå› (å®æµ‹): å¸§å‘æ—©äº†ä¼šè¢«é©±åŠ¨å™¨çš„è‡ªæ£€ä¸¢æ‰ -> åœåœ¨"åˆ¹è½¦"; å‘æ™šäº†(ç­‰ 600ms åè¿å‘)
+     * åè€Œä¼šè®©å®ƒè·³åˆ°"å¼‚å¸¸". æ‰€ä»¥å¹²è„†ä¸ç¢°: å®ƒè‡ªå·±æ€ä¹ˆåˆå§‹åŒ–å°±æ€ä¹ˆæ˜¾ç¤º,
+     * ç¬¬ä¸€æ¡è¿åŠ¨æŒ‡ä»¤(0xF3/0xF2)ä¼šè‡ªåŠ¨è§£åˆ¹å¹¶ä½¿èƒ½ â€”â€” è¿™æ˜¯å·²éªŒè¯çš„è¡Œä¸º. */
 
-    /* ¿ª»úÉÁ 3 ÏÂ */
+    /* å¼€æœºé—ª 3 ä¸‹ */
     for (i = 0u; i < 3u; i++)
     {
         Led_On();  DelayMs(120u);
         Led_Off(); DelayMs(120u);
     }
 
-    Reply("READY\n");
+    /* 2026-11-29 æ”¹: ä¸Šç”µä¸å†å‘ READY, ä¸²å£ä¿æŒé™é»˜.
+     * USART1 åŒæ—¶æ˜¯ MaixCAM çš„ U-Boot/å†…æ ¸æ§åˆ¶å°: STM32 å…ˆä¸Šç”µæ—¶, ä»»ä½•å›åŒ…éƒ½å¯èƒ½æ‰“æ–­ U-Boot è‡ªåŠ¨å¯åŠ¨.
+     * æ”¶åˆ°ç¬¬ä¸€æ¡åˆæ³•æŒ‡ä»¤(å¦‚å¿ƒè·³ "?")æ‰å¼€å§‹å›åŒ…; 3 ç§’æ²¡æœ‰åˆæ³•æŒ‡ä»¤å°±é‡æ–°é™é»˜(MaixCAM å¯èƒ½é‡å¯äº†).
+     * é™é»˜æœŸé—´çš„éæ³•è¡Œ(å¼€æœºæ—¥å¿—)ç›´æ¥ä¸¢å¼ƒ, æ—¢ä¸æ‰§è¡Œä¹Ÿä¸å› ERR. */
 
     last_cmd = s_ms;
 
     while (1)
     {
+#if (TT_PID_AUTOSOFT == 1)
+        /* å¼€æœº 1.5s(é©±åŠ¨å™¨è‡ªæ£€å®Œ): è¯» PID -> æ‰“å° -> å„å‡åŠå†™å›(ä¸ä¿å­˜) */
+        if (s_pid_done == 0u)
+        {
+            if (s_pid_t == 0u) { s_pid_t = 1500u; }
+            if ((int32_t)(s_ms - s_pid_t) >= 0)
+            {
+                uint8_t q[16];
+                uint8_t d0[1];
+                uint8_t cnt;
+                uint32_t pp;
+                uint32_t ii;
+                uint32_t dd;
+                char    ob[64];
+                uint8_t k;
+
+                /* å…ˆæ‰“å¼€é©±åŠ¨å™¨"æŒ‡ä»¤å›å“"(0x6F, 1 å­—èŠ‚ 1=å›å“), å¦åˆ™ä¸€åˆ‡æŸ¥è¯¢éƒ½æ”¶ä¸åˆ°å›åŒ… */
+                d0[0] = 1u;
+                Pd42_Frame(USART2, ADDR_TT, 0x6Fu, d0, 1u);
+                DelayMs(30u);
+
+
+                d0[0] = 0u;
+                cnt = Tt_Query(0x27u, d0, 0u, q, 16u);
+                s_pid_done = 1u;
+
+                if ((cnt >= 13u) && (q[0] == 0x01u))
+                {
+                    pp = ((uint32_t)q[1] << 24) | ((uint32_t)q[2] << 16) | ((uint32_t)q[3] << 8) | (uint32_t)q[4];
+                    ii = ((uint32_t)q[5] << 24) | ((uint32_t)q[6] << 16) | ((uint32_t)q[7] << 8) | (uint32_t)q[8];
+                    dd = ((uint32_t)q[9] << 24) | ((uint32_t)q[10] << 16) | ((uint32_t)q[11] << 8) | (uint32_t)q[12];
+
+                    ob[0] = 'P'; ob[1] = 'I'; ob[2] = 'D'; ob[3] = ',';
+                    k = PutInt(ob, 4u, (int32_t)pp);
+                    ob[k] = ','; k++; k = PutInt(ob, k, (int32_t)ii);
+                    ob[k] = ','; k++; k = PutInt(ob, k, (int32_t)dd);
+                    ob[k] = '\n'; k++; ob[k] = 0;
+                    Reply(ob);
+
+                    Pd42_WritePid(USART2, ADDR_TT,
+                                  (pp * TT_PID_SOFT_NUM) / TT_PID_SOFT_DEN,
+                                  (ii * TT_PID_SOFT_NUM) / TT_PID_SOFT_DEN,
+                                  (dd * TT_PID_SOFT_NUM) / TT_PID_SOFT_DEN);
+
+                    ob[0] = 'N'; ob[1] = 'E'; ob[2] = 'W'; ob[3] = ',';
+                    k = PutInt(ob, 4u, (int32_t)((pp * TT_PID_SOFT_NUM) / TT_PID_SOFT_DEN));
+                    ob[k] = ','; k++; k = PutInt(ob, k, (int32_t)((ii * TT_PID_SOFT_NUM) / TT_PID_SOFT_DEN));
+                    ob[k] = ','; k++; k = PutInt(ob, k, (int32_t)((dd * TT_PID_SOFT_NUM) / TT_PID_SOFT_DEN));
+                    ob[k] = '\n'; k++; ob[k] = 0;
+                    Reply(ob);
+                }
+                else
+                {
+                    Reply("PIDERR\n");     /* PA3 æ²¡æ¥å¥½ / é©±åŠ¨å™¨ä¸åº”ç­” */
+#if (TT_PID_BLIND == 1)
+                    /* è¯»ä¸åˆ°å°±ç›²å†™ä¸€ç»„æ›´è½¯çš„å€¼(ä¸ä¿å­˜), ç›´æ¥éªŒè¯"å¢ç›Šè¿‡é«˜"è¿™ä¸ªå‡è®¾ */
+                    Pd42_WritePid(USART2, ADDR_TT,
+                                  (uint32_t)TT_PID_BLIND_P,
+                                  (uint32_t)TT_PID_BLIND_I,
+                                  (uint32_t)TT_PID_BLIND_D);
+                    Reply("PIDBLIND\n");
+#endif
+                }
+            }
+        }
+#endif
+
         c = Rx_Get();
 
         if (c >= 0)
         {
             if ((c == '\n') || (c == '\r'))
             {
-                if (len > 0u)
+                if ((len > 0u) || (bad != 0u))
                 {
                     line[len] = 0;
-                    Handle(line);
+                    if (bad != 0u)
+                    {
+                        if (gate.quiet == 0u) { Reply("ERR\n"); }
+                    }
+                    else if (f1_gate_line(&gate, line, s_ms) == F1_LINE_HANDLE)
+                    {
+                        Handle(line);
+                        last_cmd = s_ms;
+                        s_ever_cmd = 1u;
+                        s_link_lost = 0u;
+                    }
                     len = 0u;
-                    last_cmd = s_ms;
-                    s_link_lost = 0u;
+                    bad = 0u;
                 }
+            }
+            else if (c == 0)
+            {
+                bad = 1u;
             }
             else if (len < (uint8_t)(sizeof(line) - 1u))
             {
                 line[len++] = (char)c;
             }
+            else
+            {
+                bad = 1u;
+            }
             continue;
         }
 
-        /* ÊÖ¶¯Ä£Ê½ÏÂ 3 ÃëÃ»ÓĞÖ¸Áî -> Í£»ú±£»¤ */
-        if ((s_auto == 0u) && (s_estop == 0u) && (s_link_lost == 0u) &&
-            ((s_ms - last_cmd) > LINK_TIMEOUT_MS))
+        /* æ‰‹åŠ¨æ¨¡å¼ä¸‹ 3 ç§’æ²¡æœ‰æŒ‡ä»¤ -> åœæœºä¿æŠ¤(æ²¿ç”¨åŸå›ºä»¶; è¿åŠ¨å…ˆèµ°å®Œå½“å‰æ®µå†åœ) */
+        if ((s_ever_cmd != 0u) &&
+            f1_link_should_stop(s_auto, s_estop, s_link_lost, s_ms, last_cmd))
         {
-            StopAll();
-            s_link_lost = 1u;      /* Ö»Í£»ú, ²»ËøËÀ: ÏÂÒ»ÌõÖ¸Áî×Ô¶¯»Ö¸´ */
+            /* åªåœ"è¿åŠ¨"(Jog), ä¸å†ç»™ X/Y/è½¬ç›˜ å‘ 0xFC:
+             * å¦åˆ™æ¯è½¬å®Œä¸€æ ¼é™é»˜ 3 ç§’, X è½´å°±è¢«åˆ¹ä¸€æ¬¡(ç°åœºåé¦ˆ: è½¬ç›˜åˆ¹è½¦æŠŠ X ä¹Ÿåˆ¹äº†). */
+            JogStop();
+            s_link_lost = 1u;      /* åªæ ‡è®°é“¾è·¯ä¸¢å¤±, ä¸‹ä¸€æ¡æŒ‡ä»¤è‡ªåŠ¨æ¢å¤ */
         }
 
-        JogTick();                 /* Á¬¶¯µã¶¯: Ã¿ 40ms ÍÆ½øÒ»Ğ¡¶Î */
+        f1_gate_tick(&gate, s_ms);
+        JogTick();                 /* è¿åŠ¨: ä¸Šä¸€æ®µèµ°å®Œå°±è®°è´¦å¹¶å‘ä¸‹ä¸€æ®µ */
 
         DelayMs(1u);
     }

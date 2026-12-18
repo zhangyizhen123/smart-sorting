@@ -3,7 +3,7 @@
 储物盒随底部转台转动，夹爪固定在投放孔上方放料。流程：夹到物块、升到安全高度后，
 先 TS<n> 把对应盒子转到投放孔下并确认到位，再走到投放孔张开夹爪。
 
-- 类别键 = (形状, 颜色)；正四面体按圆锥处理（第一次验收的形状只有 4 种）。
+- 类别键 = (形状, 颜色)；长方体按正方体、正四面体按圆锥处理（本轮验收只有 4 种形状）。
 - 盒号 1–6 按首次出现顺序动态分配（R-04/R-10），同类永远进同一个盒子；第 7 类不抓。
 - 每盒最多 4 件（比赛规则），满了就跳过该类物块，不混放。
 - 盒号 -> 转盘格位：slot = (盒号 - 1 + bin_slot_offset) % 6。ZH 时正对投放孔的那一格
@@ -18,12 +18,17 @@ DEG_PER_SLOT = 60
 # 15 rpm 巡航（固件 TT_RPM）：每格约 0.67 s，另有两段式贴近与余量；超时按此估
 TURN_MS_PER_SLOT = 700
 
-SHAPE_ALIAS = {"tetrahedron": "cone"}      # 2026-12-06：正四面体按圆锥处理
+# 本轮只有红绿蓝白：灰色识别结果按白色分盒，原始识别/日志不变。
+COLOR_ALIAS = {"gray": "white"}
+
+# 本轮验收只有正方体、圆柱、圆锥、球体；长方体误判归入正方体。
+SHAPE_ALIAS = {"tetrahedron": "cone", "cuboid": "cube"}      # 2026-12-06：正四面体按圆锥处理
 
 
 def class_key(shape, color):
     shape = str(shape).strip().lower()
-    return (SHAPE_ALIAS.get(shape, shape), str(color).strip().lower())
+    color = str(color).strip().lower()
+    return (SHAPE_ALIAS.get(shape, shape), COLOR_ALIAS.get(color, color))
 
 
 def slot_for_bin(bin_no, offset=0):

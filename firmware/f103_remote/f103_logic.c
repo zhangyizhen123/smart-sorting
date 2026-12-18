@@ -65,8 +65,9 @@ int f1_cmd_valid(const char *line)
     size_t   n = 0u;
     const char *s;
     static const char *const kExact[] = {
-        "?", "PS", "MD", "AT", "EN", "ST", "ZH", "ZQ", "GH", "SQ", "SO", "IT", "PG",
-        "LM", "LM0", "LM1", "LM?", "JGS", "JGX+", "JGX-", "JGY+", "JGY-", NULL
+        "?", "PS", "MD", "AT", "EN", "ST", "ZH", "GH", "ZQ", "SQ", "SO", "IT", "PG",
+        "LM", "LM0", "LM1", "LM?", "JGS", "JGX+", "JGX-", "JGY+", "JGY-",
+        "TSTP", "TCLR", "QPID", "PSAVE", "TMODE,0", "TMODE,1", "TMODE,2", "TMODE?", "TB?", NULL
     };
     unsigned k;
 
@@ -106,6 +107,15 @@ int f1_cmd_valid(const char *line)
     {
         return str_eq(s, "?") || args_then_end(s, 1u, 0);
     }
+    if ((b[0] == 'T') && (b[1] == 'P') && (b[2] == 'I') && (b[3] == 'D'))     /* TPID,p,i,d */
+    {
+        return args_then_end(b + 4, 3u, 0);
+    }
+    if ((b[0] == 'Q') && (b[1] == 'R') && (b[2] == 'I'))                      /* QRI,code */
+    {
+        return args_then_end(b + 3, 1u, 0);
+    }
+    if ((b[0] == 'T') && (b[1] == 'B')) { return args_then_end(s, 2u, 0); }   /* TB,en,ms */
     if ((b[0] == 'T') && ((b[1] == 'P') || (b[1] == 'G'))) { return args_then_end(s, 2u, 0); }
     if ((b[0] == 'R') && (b[1] == 'T')) { return eat_int(&s, 1) && (*s == '\0'); }  /* RT+1 */
     if ((b[0] == 'T') && (b[1] == 'S')) { return eat_int(&s, 0) && (*s == '\0'); }  /* TS3 */

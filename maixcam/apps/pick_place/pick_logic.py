@@ -42,17 +42,24 @@ def load_calib(path):
     return d, missing
 
 
-def fit_matrix(calib):
-    """这里找块用的是背景差分轮廓的重心，和放块标定里的「自动找块」同一种量法，
-    所以有 fit_auto 就用它；人工标的是块顶面中心，两者在画面里差 20~40 像素（12-06 实测）。"""
+def fit_matrix(calib, size_mm=None):
+    """按物块尺寸选择透视矩阵：20 mm 小块有独立标定时优先用 fit_auto_20/fit_20，否则回落到 40 mm 主矩阵。
+    这里找块用的是背景差分/分割轮廓重心，和放块标定「自动找块」同一种量法，所以同口径优先用 fit_auto。"""
+    if size_mm is not None and str(size_mm) == "20":
+        f20 = calib.get("fit_20") or {}
+        fa20 = calib.get("fit_auto_20") or {}
+        if fa20.get("matrix") and f20.get("method") == "block20":
+            return fa20["matrix"]
+        if f20.get("matrix"):
+            return f20["matrix"]
     fa = calib.get("fit_auto") or {}
     if fa.get("matrix") and (calib.get("fit") or {}).get("method") == "block40":
         return fa["matrix"]
     return calib["fit"]["matrix"]
 
 
-def pixel_to_machine10(calib, px, py):
-    x, y = cm.project(fit_matrix(calib), (px, py))
+def pixel_to_machine10(calib, px, py, size_mm=None):
+    x, y = cm.project(fit_matrix(calib, size_mm=size_mm), (px, py))
     return int(round(x * 10)), int(round(y * 10))
 
 
@@ -386,11 +393,16 @@ def blobs_from_detections(dets, labels, small_rgb, sw, sh, scale=4, conf_th=MODE
     return blobs
 
 
-# ---------------------------------------------------------------- lift by block size
-SIZE_CLASSES_MM = (10, 20, 30, 40)   # 25 / 50 / 75 / 100 % 四档（AGENTS.md 物块尺寸表）
+# ---------------------------------------------------------------- lift & grip by block size (40 / 20 mm)
+SIZE_CLASSES_MM = (20, 40)           # 校赛仅 20 mm（小）与 40 mm（大）两档
+DEFAULT_SIZE_SPLIT_MM = 35.0         # 斜视下等效直径分界（mm）；可在 calib_web 调整
 GRIP_FRACTION = 0.4                  # 指尖下到物块高度的 40%（球、圆锥都在下半部夹）
 GRIP_MIN_MM = 3.0                    # 指尖离托盘至少 3 mm，不刮托盘
 GRIP_MAX_MM = 16.0
+
+
+def size_split_mm(calib):
+    return float((calib or {}).get("size_split_mm") or DEFAULT_SIZE_SPLIT_MM)
 
 
 def footprint_mm(calib, blob):
@@ -406,32 +418,59 @@ def footprint_mm(calib, blob):
     return 2.0 * math.sqrt(area_mm2 / math.pi)
 
 
-def size_class_mm(d_mm):
-    """最接近的尺寸档（按比例比较，10 和 20 之间以 14 mm 为界）。"""
-    return min(SIZE_CLASSES_MM, key=lambda s: abs(math.log(max(d_mm, 1.0) / s)))
+def size_class_mm(d_mm, split_mm=DEFAULT_SIZE_SPLIT_MM):
+    """二档尺寸分类：只区分 40 mm（大块）与 20 mm（小块）。"""
+    return 40 if float(d_mm) >= float(split_mm) else 20
+
+
+def blob_size_mm(calib, blob):
+    if blob is None or not ((calib or {}).get("fit") or {}).get("matrix"):
+        return None, None
+    d = float(blob["d_mm"]) if "d_mm" in blob else footprint_mm(calib, blob)
+    return size_class_mm(d, size_split_mm(calib)), d
 
 
 def grip_height_mm(size_mm):
     return max(GRIP_MIN_MM, min(GRIP_MAX_MM, GRIP_FRACTION * size_mm))
 
 
+def pick_grip_us(calib, blob=None, default_open=1900, default_close=1300):
+    """按 40/20 mm 档位返回 (张开脉宽, 闭合脉宽, info)。未单独设 20 mm 时沿用 40 mm（或全局）设置。"""
+    calib = calib or {}
+    sz, d = blob_size_mm(calib, blob)
+    use_sz = 40 if sz is None else sz
+    by = calib.get("grip_by_size") or {}
+    open40 = int((by.get("40") or {}).get("open") or calib.get("grip_open_us") or default_open)
+    close40 = int((by.get("40") or {}).get("close") or calib.get("grip_close_us") or default_close)
+    entry = by.get(str(use_sz)) or {}
+    g_open = int(entry.get("open") or open40)
+    g_close = int(entry.get("close") or close40)
+    return g_open, g_close, {"size_mm": sz, "used_size": use_sz,
+                           "footprint_mm": None if d is None else round(d, 1)}
+
+
 def pick_lift_us(calib, blob=None):
     """抓取时升降下到的脉宽，返回 (us, info)。
 
-    升降已标定（machine_calib.json 的 lift.ok）且有检测框时：按物块尺寸档求指尖目标高度，
-    在标定出的安全脉宽范围内反查脉宽。否则用标定 app 记录的固定 PICK 高度。
+    优先用 calib_web 里按 40/20 mm 保存的抓取高度；其次按 LIFT CAL 拟合高度反查；否则用固定 PICK 高度。
     """
     lift = calib.get("lift") or {}
     fixed = calib["lift_pick_us"]
+    sz, d = blob_size_mm(calib, blob)
+    if sz is not None:
+        custom_pick = ((calib.get("grip_by_size") or {}).get(str(sz)) or {}).get("pick")
+        if custom_pick is not None:
+            return int(custom_pick), {"mode": "size_preset", "size_mm": sz, "footprint_mm": round(d, 1)}
     if blob is None or not lift.get("ok") or not (calib.get("fit") or {}).get("matrix"):
-        return fixed, {"mode": "fixed"}
-    d = footprint_mm(calib, blob)
-    size = size_class_mm(d)
-    target = grip_height_mm(size)
+        info = {"mode": "fixed"}
+        if sz is not None:
+            info.update({"size_mm": sz, "footprint_mm": round(d, 1)})
+        return fixed, info
+    target = grip_height_mm(sz)
     best = lm.us_for_height(lift, target, int(lift["us_safe_min"]), int(lift["us_safe_max"]))
     if best is None:
-        return fixed, {"mode": "fixed", "why": "no pulse reaches %.1f mm" % target}
-    return int(best[0]), {"mode": "size", "footprint_mm": round(d, 1), "size_mm": size,
+        return fixed, {"mode": "fixed", "size_mm": sz, "why": "no pulse reaches %.1f mm" % target}
+    return int(best[0]), {"mode": "size", "footprint_mm": round(d, 1), "size_mm": sz,
                           "target_mm": round(target, 1), "tip_mm": round(best[1], 1)}
 
 
@@ -444,13 +483,16 @@ def pick_plan(calib, target10, grip_open, grip_close, slot=None, pick_us=None):
     """
     safe = calib["lift_safe_us"]
     pick = calib["lift_pick_us"] if pick_us is None else pick_us
-    steps = [("lift", safe), ("grip", grip_open), ("move", target10[0], target10[1]),
+    steps = [("lift", safe), ("grip", grip_open), ("wait", 250),
+             ("move", target10[0], target10[1]),
              ("lift", pick), ("wait", 100), ("grip", grip_close), ("wait", 200),
              ("lift", safe)]
     if slot is not None:
         steps.append(("turn", int(slot)))
+    else:
+        steps.append(("wait", 300))
     steps += [("move", calib["drop_x10"], calib["drop_y10"]), ("grip", grip_open),
-              ("wait", 200), ("move", calib["park_x10"], calib["park_y10"])]
+              ("wait", 250), ("move", calib["park_x10"], calib["park_y10"])]
     return steps
 
 
@@ -490,9 +532,9 @@ def change_fraction(a, b, thr=SETTLE_THR):
     return changed / float(n)
 
 
-def _jac(calib, cx, cy):
+def _jac(calib, cx, cy, size_mm=None):
     """像素 -> 托盘平面 mm 的局部线性化：返回 (中心 mm, 2x2 矩阵 mm/px)。"""
-    m = fit_matrix(calib)
+    m = fit_matrix(calib, size_mm=size_mm)
     p0 = cm.project(m, (cx, cy))
     px = cm.project(m, (cx + 10.0, cy))
     py = cm.project(m, (cx, cy + 10.0))
@@ -502,7 +544,7 @@ def _jac(calib, cx, cy):
 
 def shape_mm(calib, b):
     """托盘平面上的形状：中心、长轴方向（单位向量）、长/短轴标准差（mm）。"""
-    p0, (a, bb, c, d) = _jac(calib, b["cx"], b["cy"])
+    p0, (a, bb, c, d) = _jac(calib, b["cx"], b["cy"], size_mm=b.get("size_mm"))
     sxx, syy, sxy = b.get("cov") or (b["area"] / 12.0, b["area"] / 12.0, 0.0)
     # C' = J C J^T
     m00 = a * a * sxx + 2 * a * bb * sxy + bb * bb * syy
@@ -540,8 +582,10 @@ def annotate_clearance(calib, blobs, rigid=()):
     ``rigid``：推过一次仍是同一形状的位置（mm），那里的长条当成一整块。
     """
     axis = finger_axis(calib)
+    split = size_split_mm(calib)
     for b in blobs:
         b["d_mm"] = footprint_mm(calib, b)
+        b["size_mm"] = size_class_mm(b["d_mm"], split)
         b["shape"] = shape_mm(calib, b)
         b["mm"] = b["shape"]["c"]
     for b in blobs:
@@ -568,7 +612,7 @@ def annotate_clearance(calib, blobs, rigid=()):
     return blobs
 
 
-LIMIT_CLAMP_MM = 3.0       # 目标超出天车限位不到这么多：贴着限位抓（两指能吃下）；再多就跳过
+LIMIT_CLAMP_MM = 8.0       # 目标超出天车限位不到这么多：贴着限位抓（两指能吃下）；再多就跳过
 MIN_PICK_MM = 9.0          # 小于它当背景噪点/影子（最小 25% 档为 10 mm）
 EDGE_NOISE_PX = 4          # 贴着画面最外圈的细小反光/边缘杂点
 EDGE_NOISE_MM = 16.0
@@ -599,9 +643,9 @@ def clamp_to_limits(lim, x10, y10):
 
 
 def choose_pick(calib, blobs, missed=(), rigid=(), lim=None, accept=None):
-    """挑下一个要抓的块：两指方向上没有别的块、不是几块连成一片的；离投放孔近的优先
-    （12-06 用户：夹着块走的路上会碰到别的块，先清靠近投放孔的）。没记录投放孔时大的优先。
-    夹失败过的位置附近跳过。返回 (blob 或 None, 被跳过的块数)。"""
+    """挑下一个要抓的块：非连片、可达且满足分盒条件；严格按离投放孔由近到远优先
+    （2026-12-17 修：不再因两指方向有邻块就跳过近处块去抓远处孤立块；距离相同时孤立块优先）。
+    没记录投放孔时孤立块与大块优先。夹失败过的位置附近跳过。返回 (blob 或 None, 被跳过的块数)。"""
     annotate_clearance(calib, blobs, rigid)
     cam_w, cam_h = (calib.get("camera") or (640, 480))[:2]
     ok, skipped = [], 0
@@ -610,19 +654,24 @@ def choose_pick(calib, blobs, missed=(), rigid=(), lim=None, accept=None):
             b["reachable"] = False
             skipped += 1
             continue
-        m = b.get("m10") or pixel_to_machine10(calib, b["cx"], b["cy"])
+        m = b.get("m10") or pixel_to_machine10(calib, b["cx"], b["cy"], size_mm=b.get("size_mm"))
         near_miss = any(math.hypot(m[0] - x, m[1] - y) / 10.0 < MISS_SKIP_MM for x, y in missed)
         reach = clamp_to_limits(lim, m[0], m[1]) if lim is not None else m
         b["reachable"] = reach is not None
-        if b["isolated"] and not near_miss and reach is not None and (accept is None or accept(b)):
+        if (not b["cluster"]) and not near_miss and reach is not None and (accept is None or accept(b)):
             ok.append(b)
         else:
             skipped += 1
     if calib.get("drop_x10") is not None and calib.get("drop_y10") is not None:
         dx, dy = calib["drop_x10"] / 10.0, calib["drop_y10"] / 10.0
-        ok.sort(key=lambda b: (math.hypot(b["mm"][0] - dx, b["mm"][1] - dy), -b["area"]))
+        ok.sort(key=lambda b: (
+            math.hypot(b["mm"][0] - dx, b["mm"][1] - dy),
+            0 if b["isolated"] else 1,
+            len(b.get("blocked_by") or ()),
+            -b["area"],
+        ))
     else:
-        ok.sort(key=lambda b: -b["area"])
+        ok.sort(key=lambda b: (0 if b["isolated"] else 1, -b["area"]))
     return (ok[0] if ok else None), skipped
 
 
@@ -637,7 +686,13 @@ def choose_fallback_pick(calib, blobs, missed=(), rigid=(), lim=None, accept=Non
     drop_mm = None
     if calib.get("drop_x10") is not None and calib.get("drop_y10") is not None:
         drop_mm = (calib["drop_x10"] / 10.0, calib["drop_y10"] / 10.0)
-    inv = cm._inv(tuple(fit_matrix(calib)))
+    invs = {}
+
+    def inv_for(b):
+        sz = 20 if str(b.get("size_mm")) == "20" else 40
+        if sz not in invs:
+            invs[sz] = cm._inv(tuple(fit_matrix(calib, size_mm=sz)))
+        return invs[sz]
 
     def accept_xy(xy):
         m10 = (int(round(xy[0] * 10)), int(round(xy[1] * 10)))
@@ -676,7 +731,7 @@ def choose_fallback_pick(calib, blobs, missed=(), rigid=(), lim=None, accept=Non
             for sgn in (1.0, -1.0):
                 end_xy = (c[0] + sgn * u[0] * off, c[1] + sgn * u[1] * off)
                 if accept_xy(end_xy) is not None:
-                    epx, epy = cm.project(inv, end_xy)
+                    epx, epy = cm.project(inv_for(b), end_xy)
                     cands.append(((2, len(b["blocked_by"]), dist_drop(end_xy), -b["area"]),
                                   (b, epx, epy, "cluster_end")))
                     added_end = True
@@ -687,6 +742,14 @@ def choose_fallback_pick(calib, blobs, missed=(), rigid=(), lim=None, accept=Non
 
     if not cands:
         return (None, None, None, None)
+    # Keep existing reachability/noise/class checks; among fallback candidates,
+    # calibrated distance to the drop opening is the first priority.
+    if drop_mm is not None:
+        def rank(item):
+            b, px, py, _ = item[1]
+            xy10 = pixel_to_machine10(calib, px, py, size_mm=b.get("size_mm"))
+            return (dist_drop((xy10[0] / 10.0, xy10[1] / 10.0)), item[0])
+        return min(cands, key=rank)[1]
     return min(cands, key=lambda item: item[0])[1]
 
 
